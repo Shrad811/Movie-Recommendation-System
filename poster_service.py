@@ -10,6 +10,7 @@ from src.poster_service import (
     get_placeholder_url,
     get_tmdb_api_key,
     is_api_key_configured,
+    prefetch_posters,
     POSTER_CACHE_FILE,
 )
 
@@ -18,5 +19,6 @@ __all__ = [
     "get_placeholder_url",
     "get_tmdb_api_key",
     "is_api_key_configured",
+    "prefetch_posters",
     "POSTER_CACHE_FILE",
 ]

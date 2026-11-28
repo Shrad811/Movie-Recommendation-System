@@ -135,6 +135,24 @@ class TestPosterService(unittest.TestCase):
                     reloaded = json.load(f)
                 self.assertEqual(reloaded.get("456"), "https://image.tmdb.org/t/p/w500/test2.jpg")
 
+    @patch("src.poster_service.get_tmdb_api_key", return_value="fake_api_key")
+    @patch("requests.get")
+    def test_prefetch_posters_concurrent(self, mock_get, mock_key):
+        """Verify batch prefetch_posters fetches uncached IDs concurrently and saves once."""
+        ps._DISK_CACHE.pop("10001", None)
+        ps._DISK_CACHE.pop("10002", None)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"poster_path": "/batch_poster.jpg"}
+        mock_get.return_value = mock_resp
+
+        with patch("src.poster_service._save_disk_cache") as mock_save:
+            ps.prefetch_posters([{"id": 10001}, {"id": 10002}], max_workers=2)
+            self.assertEqual(ps._DISK_CACHE.get("10001"), "https://image.tmdb.org/t/p/w500/batch_poster.jpg")
+            self.assertEqual(ps._DISK_CACHE.get("10002"), "https://image.tmdb.org/t/p/w500/batch_poster.jpg")
+            mock_save.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

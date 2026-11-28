@@ -187,7 +187,7 @@ class TestMovieRecommender(unittest.TestCase):
 
             with patch("src.recommender.SIMILARITY_CACHE_FILE", tmp_cache):
                 rec1 = MovieRecommender(csv_path=tmp_csv, use_cache=True)
-                self.assertEqual(rec1.similarity.shape, (2, 2))
+                self.assertEqual(rec1.tfidf_matrix.shape[0], 2)
                 self.assertTrue(os.path.exists(tmp_cache))
 
                 # 2. Append a 3rd movie to CSV
@@ -198,9 +198,9 @@ class TestMovieRecommender(unittest.TestCase):
                 new_time = os.path.getmtime(tmp_cache) + 10
                 os.utime(tmp_csv, (new_time, new_time))
 
-                # 3. Next initialization must recompute similarity matrix
+                # 3. Next initialization must recompute TF-IDF matrix
                 rec2 = MovieRecommender(csv_path=tmp_csv, use_cache=True)
-                self.assertEqual(rec2.similarity.shape, (3, 3))
+                self.assertEqual(rec2.tfidf_matrix.shape[0], 3)
 
 
 if __name__ == "__main__":

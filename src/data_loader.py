@@ -26,14 +26,23 @@ def load_movies_data(csv_path: str = DEFAULT_CSV_PATH) -> pd.DataFrame:
     ensure_dataset(csv_path)
     df = pd.read_csv(csv_path)
 
-    # Ensure index column exists
-    if "index" not in df.columns:
-        df["index"] = df.index
+    # Ensure movie ID is present and deduplicate duplicate rows cleanly
+    if "id" in df.columns:
+        df["id"] = pd.to_numeric(df["id"], errors="coerce")
+        df = df.dropna(subset=["id"]).copy()
+        df["id"] = df["id"].astype(int)
+        df = df.drop_duplicates(subset=["id"], keep="first").reset_index(drop=True)
+    else:
+        df = df.reset_index(drop=True)
+        df["id"] = df.index
+
+    # Keep positional index aligned 1-to-1 with row positions
+    df["index"] = df.index
 
     # Fill nulls in selected features matching notebook cell 9
     for feature in SELECTED_FEATURES:
         if feature in df.columns:
-            df[feature] = df[feature].fillna("")
+            df[feature] = df[feature].fillna("").astype(str).replace("nan", "")
         else:
             df[feature] = ""
 
@@ -41,28 +50,16 @@ def load_movies_data(csv_path: str = DEFAULT_CSV_PATH) -> pd.DataFrame:
     display_fields = ["title", "overview", "tagline", "release_date", "director", "cast", "genres"]
     for field in display_fields:
         if field in df.columns:
-            df[field] = df[field].fillna("")
+            df[field] = df[field].fillna("").astype(str).replace("nan", "")
         else:
             df[field] = ""
 
     # Ensure numeric columns are properly typed
-    if "vote_average" in df.columns:
-        df["vote_average"] = pd.to_numeric(df["vote_average"], errors="coerce").fillna(0.0)
-    else:
-        df["vote_average"] = 0.0
-
-    if "vote_count" in df.columns:
-        df["vote_count"] = pd.to_numeric(df["vote_count"], errors="coerce").fillna(0).astype(int)
-    else:
-        df["vote_count"] = 0
-
-    if "popularity" in df.columns:
-        df["popularity"] = pd.to_numeric(df["popularity"], errors="coerce").fillna(0.0)
-    else:
-        df["popularity"] = 0.0
-
-    # Ensure movie ID is present
-    if "id" not in df.columns:
-        df["id"] = df["index"]
+    for num_col, as_int in [("vote_average", False), ("vote_count", True), ("popularity", False), ("runtime", False)]:
+        if num_col in df.columns:
+            series = pd.to_numeric(df[num_col], errors="coerce").fillna(0)
+            df[num_col] = series.astype(int) if as_int else series.astype(float)
+        else:
+            df[num_col] = 0 if as_int else 0.0
 
     return df

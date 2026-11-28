@@ -76,20 +76,24 @@ The system preserves the machine learning pipeline from the notebook (NLP Conten
 movie-recommendation-system/
 ├── Movie_Recommendation_System.ipynb  # Reference prototype notebook
 ├── data/
-│   ├── movies.csv                    # Complete 4,803-row TMDB dataset
-│   └── similarity_matrix.npz         # Cached similarity matrix for sub-second startup
+│   ├── movies.csv                    # 5,803-row TMDB dataset (synced up to 2026)
+│   └── similarity_matrix.npz         # Cached sparse TF-IDF matrix for instant startup
 ├── src/
 │   ├── __init__.py
-│   ├── data_loader.py                # Dataset validation & auto-download
-│   ├── memory_manager.py             # UserMemoryManager with schema & persistence
-│   ├── recommender.py                # Core engine: TF-IDF + Cosine Sim + IMDb Ranking
-│   └── tmdb_client.py                # Poster fetcher with fallback SVG cards
+│   ├── data_loader.py                # Dataset validation, deduplication & sanitization
+│   ├── memory_manager.py             # MemoryManager with schema validation & persistence
+│   ├── poster_service.py             # Thread-safe TMDB poster fetcher & concurrent prefetching
+│   └── recommender.py                # Core engine: Sparse TF-IDF + Cosine Sim + IMDb Ranking
 ├── app.py                            # Streamlit Web Application
 ├── main.py                           # Interactive CLI Application
+├── update_dataset.py                 # Standalone TMDB dataset updater CLI (syncs up to 2026)
 ├── tests/
 │   ├── __init__.py
-│   ├── test_memory_manager.py        # Unit tests for 3-state tracking & persistence
-│   └── test_recommender.py           # Unit tests verifying notebook recommendation parity
+│   ├── test_memory_manager.py        # Unit tests for 3-state tracking, corruption guard & reset
+│   ├── test_poster_service.py        # Unit tests for TMDB poster caching & batch prefetching
+│   ├── test_recommender.py           # Unit tests for sparse TF-IDF, parity & cache invalidation
+│   └── test_update_dataset.py        # Unit tests for TMDB dataset sync & rate-limit backoff
+├── .env.example                      # Template for TMDB_API_KEY
 ├── requirements.txt                  # Python dependencies
 ├── user_memory.json                  # Active user state & history (auto-created)
 └── README.md
@@ -99,7 +103,7 @@ movie-recommendation-system/
 
 ## 🛠️ Installation & Setup
 
-1. **Activate your environment** and navigate to the project root:
+1. **Navigate to the project root**:
    ```powershell
    cd C:\Users\Shrad\.gemini\antigravity\scratch\movie-recommendation-system
    ```
@@ -108,6 +112,30 @@ movie-recommendation-system/
    ```powershell
    pip install -r requirements.txt
    ```
+
+3. **Configure TMDB API Key (Optional, for Live Movie Posters & Dataset Sync)**:
+   - Get a free API key at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api).
+   - Create a `.env` file in the project root (or `.streamlit/secrets.toml`):
+     ```env
+     TMDB_API_KEY="your_tmdb_api_key_here"
+     ```
+   - Without an API key, the app gracefully renders clean dark-themed placeholder posters.
+
+---
+
+## 🔄 Syncing Latest Movies (`update_dataset.py`)
+
+Keep `data/movies.csv` up to date with popular and top-rated releases from TMDB:
+```powershell
+# Preview changes without modifying data/movies.csv
+python update_dataset.py --dry-run --pages 5
+
+# Sync new movies released after the dataset's latest date (up to 2026)
+python update_dataset.py --pages 50 --min-votes 150
+```
+- Automatically saves a timestamped backup (`data/movies_backup_<YYYYMMDD_HHMMSS>.csv`) before modifying `data/movies.csv`.
+- Pre-populates `poster_cache.json` concurrently so posters load instantaneously.
+- `MovieRecommender` automatically invalidates and rebuilds its sparse TF-IDF cache whenever `data/movies.csv` changes.
 
 ---
 
@@ -119,32 +147,22 @@ Launch the interactive web UI:
 streamlit run app.py
 ```
 Open your browser at `http://localhost:8501`. Features include:
-- Visual movie poster cards for Top-Rated Discovery.
-- Search with autocompletion across 4,803 films.
-- One-click state toggle buttons (`Watched`, `Watchlist`, `Default`).
-- Interactive Taste Profile visualizations.
+- Persistent top navigation bar with live Watchlist/Watched counters and instant search.
+- Multi-section Home Page with personalized recommendations, Watchlist quick-picks, and IMDb top-rated discovery.
+- Client-side sort/filter bar on Search Results and 5-column responsive poster grids.
+- Interactive Taste Profile progress bars and safe two-step Memory Reset.
 
 ### Option B: Interactive CLI Application
 Run the command-line interface directly in your terminal:
 ```powershell
 python main.py
 ```
-Commands in CLI:
-- `[1-15]`: Select movie from the Top-Rated list.
-- `search <query>`: Fuzzy match title (e.g., `search iron man`).
-- `watchlist`: View and manage saved movies.
-- `watched`: Review your watched history.
-- `profile`: Display your inferred taste profile.
-- `q`: Exit.
 
 ---
 
 ## 🧪 Running Automated Tests
 
-Run the test suite with `unittest`:
+Run the full test suite with `unittest`:
 ```powershell
 python -m unittest discover -s tests -v
 ```
-Tests cover:
-- `test_default_status`, `test_set_status_transitions`, `test_persistence_across_instances`, and `test_profile_affinity_updates`.
-- `test_dataset_loaded_properly`, `test_imdb_top_rated_movies` (80th percentile threshold), and `test_recommendations_parity_iron_man` (verifying exact output parity with notebook Cell 31).

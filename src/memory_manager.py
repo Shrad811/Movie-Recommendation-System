@@ -43,15 +43,21 @@ class MemoryManager:
                 with open(self.memory_file, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
                     if isinstance(loaded, dict):
-                        # Ensure all top-level keys exist
-                        self.data["user_profile"] = loaded.get("user_profile", {
-                            "favorite_genres": {},
-                            "favorite_directors": {},
-                            "favorite_actors": {},
-                        })
-                        self.data["movie_states"] = loaded.get("movie_states", {})
-                        self.data["interaction_history"] = loaded.get("interaction_history", [])
-            except (json.JSONDecodeError, OSError) as e:
+                        profile = loaded.get("user_profile")
+                        if not isinstance(profile, dict):
+                            profile = {}
+                        self.data["user_profile"] = {
+                            "favorite_genres": profile.get("favorite_genres", {}) if isinstance(profile.get("favorite_genres"), dict) else {},
+                            "favorite_directors": profile.get("favorite_directors", {}) if isinstance(profile.get("favorite_directors"), dict) else {},
+                            "favorite_actors": profile.get("favorite_actors", {}) if isinstance(profile.get("favorite_actors"), dict) else {},
+                        }
+                        states = loaded.get("movie_states")
+                        self.data["movie_states"] = states if isinstance(states, dict) else {}
+                        history = loaded.get("interaction_history")
+                        self.data["interaction_history"] = history if isinstance(history, list) else []
+                    else:
+                        self.save()
+            except (json.JSONDecodeError, OSError, TypeError) as e:
                 print(f"Notice: Initializing fresh memory ({e}).")
                 self.save()
         else:
@@ -99,6 +105,10 @@ class MemoryManager:
 
         key = str(movie_id)
         prev_status = self.get_status(movie_id)
+
+        # Avoid double-counting affinities or redundant writes if status is unchanged
+        if prev_status == normalized_status:
+            return normalized_status
 
         self.data["movie_states"][key] = {
             "title": title,
@@ -231,3 +241,16 @@ class MemoryManager:
             "favorite_directors": {},
             "favorite_actors": {},
         })
+
+    def reset_memory(self) -> None:
+        """Reset all user profile weights, movie states, and interaction history."""
+        self.data = {
+            "user_profile": {
+                "favorite_genres": {},
+                "favorite_directors": {},
+                "favorite_actors": {},
+            },
+            "movie_states": {},
+            "interaction_history": [],
+        }
+        self.save()

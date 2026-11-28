@@ -1,10 +1,12 @@
 """Movie Recommender Engine preserving notebook logic with IMDb weighted ranking & caching."""
 
 import os
+import re
 import difflib
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -32,13 +34,13 @@ class MovieRecommender:
         self.use_cache = use_cache
         self.df: pd.DataFrame = pd.DataFrame()
         self.movie_name_list: List[str] = []
-        self.similarity: Optional[np.ndarray] = None
+        self.tfidf_matrix: Optional[sp.csr_matrix] = None
         self._top_rated_cache: Optional[pd.DataFrame] = None
 
         self._initialize()
 
     def _initialize(self) -> None:
-        """Load dataset, build or load similarity matrix."""
+        """Load dataset and build or load sparse TF-IDF feature matrix."""
         # 1. Load data
         if self.csv_path:
             self.df = load_movies_data(self.csv_path)
@@ -47,22 +49,21 @@ class MovieRecommender:
 
         self.movie_name_list = self.df["title"].astype(str).tolist()
 
-        # 2. Check cached similarity matrix
+        # 2. Check cached sparse TF-IDF matrix
         csv_file = self.csv_path or os.path.join(DEFAULT_CACHE_DIR, "movies.csv")
         csv_mtime = os.path.getmtime(csv_file) if os.path.exists(csv_file) else 0
         cache_mtime = os.path.getmtime(SIMILARITY_CACHE_FILE) if os.path.exists(SIMILARITY_CACHE_FILE) else 0
 
-        # Invalidate cache if csv modification time is newer than cache or file is missing
         if self.use_cache and os.path.exists(SIMILARITY_CACHE_FILE) and cache_mtime >= csv_mtime:
             try:
-                data = np.load(SIMILARITY_CACHE_FILE)
-                if "similarity" in data and data["similarity"].shape == (len(self.df), len(self.df)):
-                    self.similarity = data["similarity"]
+                loaded_mat = sp.load_npz(SIMILARITY_CACHE_FILE)
+                if loaded_mat.shape[0] == len(self.df):
+                    self.tfidf_matrix = loaded_mat
                     return
-            except Exception as e:
-                print(f"Notice: Cache invalid ({e}). Recomputing similarity matrix...")
+            except Exception:
+                pass
 
-        # 3. Compute TF-IDF and Cosine Similarity (Notebook cells 9 - 17)
+        # 3. Compute sparse TF-IDF feature matrix (Notebook cells 9 - 17)
         combined_features = (
             self.df["genres"] + " " +
             self.df["keywords"] + " " +
@@ -72,16 +73,15 @@ class MovieRecommender:
         )
 
         vectorizer = TfidfVectorizer()
-        feature_vectors = vectorizer.fit_transform(combined_features)
-        self.similarity = cosine_similarity(feature_vectors)
+        self.tfidf_matrix = vectorizer.fit_transform(combined_features)
 
-        # 4. Save to cache
+        # 4. Save sparse matrix to cache
         if self.use_cache:
             try:
                 os.makedirs(DEFAULT_CACHE_DIR, exist_ok=True)
-                np.savez_compressed(SIMILARITY_CACHE_FILE, similarity=self.similarity)
+                sp.save_npz(SIMILARITY_CACHE_FILE, self.tfidf_matrix)
             except Exception as e:
-                print(f"Warning: Failed to cache similarity matrix: {e}")
+                print(f"Warning: Failed to cache TF-IDF matrix: {e}")
 
     # ==========================================
     # 1. Home Page / Top-Rated Discovery
@@ -314,11 +314,11 @@ class MovieRecommender:
         total_seed_weight = sum(s["weight"] for s in seeds)
         num_movies = len(self.df)
 
-        # 1. Vector Similarity Aggregation
-        weighted_sim = np.zeros(num_movies, dtype=float)
-        for s in seeds:
-            weighted_sim += s["weight"] * self.similarity[s["index"]]
-        weighted_sim /= total_seed_weight
+        # 1. Vector Similarity Aggregation (on-demand sparse cosine similarity)
+        seed_indices = [s["index"] for s in seeds]
+        seed_sim_matrix = cosine_similarity(self.tfidf_matrix[seed_indices], self.tfidf_matrix)
+        weights = np.array([s["weight"] for s in seeds], dtype=float)
+        weighted_sim = (weights @ seed_sim_matrix) / total_seed_weight
 
         # 2. Profile Affinity Boost
         profile = memory_manager.get_user_profile()
@@ -374,13 +374,9 @@ class MovieRecommender:
                 continue
 
             # Identify highest individual similarity seed for attribution reason
-            best_seed = None
-            best_individual_sim = -1.0
-            for s in seeds:
-                sim_val = self.similarity[s["index"], idx]
-                if sim_val > best_individual_sim:
-                    best_individual_sim = sim_val
-                    best_seed = s
+            sim_col = seed_sim_matrix[:, idx]
+            best_seed_pos = int(np.argmax(sim_col))
+            best_seed = seeds[best_seed_pos] if sim_col[best_seed_pos] > -1.0 else None
 
             if best_seed:
                 if best_seed["source"] == "watched":
@@ -445,22 +441,20 @@ class MovieRecommender:
         if target_row is None or target_index is None:
             return None, []
 
-        # Similarity scores list (Notebook cell 27)
-        similarity_scores = list(enumerate(self.similarity[target_index]))
-
-        # Sort descending by similarity score (Notebook cell 28)
-        sorted_similar = sorted(similarity_scores, key=lambda x: x[1], reverse=True)
+        # Similarity scores list computed on demand from sparse TF-IDF matrix
+        sim_scores = cosine_similarity(self.tfidf_matrix[target_index], self.tfidf_matrix).flatten()
+        sorted_indices = np.argsort(sim_scores)[::-1]
 
         recommendations = []
-        for idx, score in sorted_similar:
-            if not include_self and idx == target_index:
+        for idx in sorted_indices:
+            idx_int = int(idx)
+            if not include_self and idx_int == target_index:
                 continue
-            rec_row = self.df[self.df["index"] == idx]
-            if not rec_row.empty:
-                rec_dict = self._row_to_dict(rec_row.iloc[0])
-                rec_dict["similarity_score"] = round(float(score), 4)
-                rec_dict["match_percent"] = round(float(score) * 100, 1)
-                recommendations.append(rec_dict)
+            score = float(sim_scores[idx_int])
+            rec_dict = self._row_to_dict(self.df.iloc[idx_int])
+            rec_dict["similarity_score"] = round(score, 4)
+            rec_dict["match_percent"] = round(score * 100, 1)
+            recommendations.append(rec_dict)
             if len(recommendations) >= top_n:
                 break
 
@@ -470,25 +464,45 @@ class MovieRecommender:
     # Helper Serialization
     # ==========================================
     def _row_to_dict(self, row: pd.Series) -> Dict[str, Any]:
-        """Convert a dataframe row into a clean dictionary."""
-        # Extract release year
-        rel_date = str(row.get("release_date", "")).strip()
-        release_year = rel_date[:4] if len(rel_date) >= 4 else "N/A"
-        overview_text = str(row.get("overview", "")).strip() or "No overview available."
+        """Convert a dataframe row into a clean dictionary with safe type hardening."""
+        # Safely extract release year from YYYY-MM-DD, YYYY, or NaN
+        raw_date = row.get("release_date", "")
+        rel_date = "" if pd.isna(raw_date) else str(raw_date).strip()
+        year_match = re.search(r"(\d{4})", rel_date)
+        release_year = year_match.group(1) if year_match else "N/A"
+
+        raw_overview = row.get("overview", "")
+        overview_text = "" if pd.isna(raw_overview) else str(raw_overview).strip()
+        if not overview_text or overview_text.lower() == "nan":
+            overview_text = "No overview available."
         overview_snippet = (overview_text[:160] + "...") if len(overview_text) > 160 else overview_text
+
+        raw_tagline = row.get("tagline", "")
+        tagline_text = "" if pd.isna(raw_tagline) else str(raw_tagline).strip()
+        if tagline_text.lower() == "nan":
+            tagline_text = ""
+
+        raw_runtime = row.get("runtime", 0.0)
+        try:
+            runtime_val = float(raw_runtime) if pd.notnull(raw_runtime) else 0.0
+            if runtime_val < 0 or np.isnan(runtime_val):
+                runtime_val = 0.0
+        except (TypeError, ValueError):
+            runtime_val = 0.0
 
         return {
             "id": int(row.get("id", row.get("index", 0))),
             "index": int(row.get("index", 0)),
-            "title": str(row.get("title", "Untitled")),
-            "genres": str(row.get("genres", "")).strip(),
-            "director": str(row.get("director", "")).strip() or "Unknown",
-            "cast": str(row.get("cast", "")).strip() or "N/A",
+            "title": str(row.get("title", "Untitled") or "Untitled"),
+            "genres": str(row.get("genres", "") or "").strip(),
+            "director": str(row.get("director", "") or "").strip() or "Unknown",
+            "cast": str(row.get("cast", "") or "").strip() or "N/A",
             "overview": overview_text,
             "overview_snippet": overview_snippet,
-            "tagline": str(row.get("tagline", "")).strip(),
-            "runtime": float(row.get("runtime", 0.0)) if pd.notnull(row.get("runtime")) else 0.0,
-            "vote_average": round(float(row.get("vote_average", 0.0)), 1),
+            "tagline": tagline_text,
+            "runtime": runtime_val,
+            "runtime_display": f"{int(runtime_val)} min" if runtime_val > 0 else "Runtime N/A",
+            "vote_average": round(float(row.get("vote_average", 0.0) or 0.0), 1),
             "vote_count": int(row.get("vote_count", 0)),
             "release_date": rel_date,
             "release_year": release_year,

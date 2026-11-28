@@ -83,6 +83,26 @@ class TestMemoryManager(unittest.TestCase):
         self.assertEqual(history[0]["action"], "search")
         self.assertEqual(history[1]["action"], "view_page")
 
+    def test_no_double_counting_same_status(self):
+        sample_movie = {"genres": "Action", "director": "Nolan", "cast": "Bale"}
+        self.memory.set_status(155, "The Dark Knight", "watched", movie_data=sample_movie)
+        self.memory.set_status(155, "The Dark Knight", "watched", movie_data=sample_movie)
+        profile = self.memory.get_user_profile()
+        self.assertEqual(profile["favorite_genres"]["Action"], 2)
+        self.assertEqual(profile["favorite_directors"]["Nolan"], 2)
+
+    def test_corrupted_json_fallback_and_reset(self):
+        with open(self.temp_file.name, "w", encoding="utf-8") as f:
+            f.write("{corrupted_json:::")
+        reloaded = MemoryManager(memory_file=self.temp_file.name)
+        self.assertEqual(reloaded.get_watchlist(), [])
+        self.assertEqual(reloaded.get_watched(), [])
+
+        reloaded.set_status(155, "The Dark Knight", "watched")
+        reloaded.reset_memory()
+        self.assertEqual(reloaded.get_watched(), [])
+        self.assertEqual(reloaded.data["interaction_history"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
