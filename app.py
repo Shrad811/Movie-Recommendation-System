@@ -12,6 +12,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.memory_manager import MemoryManager
+from src.metadata_parser import extract_actors, extract_genres
 from src.poster_service import get_poster_url, is_api_key_configured, prefetch_posters
 from src.recommender import MovieRecommender
 
@@ -112,6 +113,8 @@ def get_memory_manager() -> MemoryManager:
 csv_mtime = os.path.getmtime(CSV_PATH) if os.path.exists(CSV_PATH) else 0.0
 recommender = get_recommender(csv_mtime)
 memory = get_memory_manager()
+if memory.needs_profile_migration():
+    memory.rebuild_profile_from_df(recommender.df)
 
 # Initialize Session State & Navigation History Stack
 if "selected_movie_id" not in st.session_state:
@@ -510,10 +513,12 @@ elif st.session_state.current_nav == "movie_detail" and st.session_state.selecte
             if target.get("tagline"):
                 st.markdown(f"*\"{target['tagline']}\"*")
 
+            parsed_genres = ", ".join(extract_genres(target["genres"])) or "N/A"
+            parsed_cast = ", ".join(extract_actors(target["cast"], max_actors=5)) or "N/A"
             st.markdown(f"⭐ **Rating:** {target['vote_average']} / 10 ({target['vote_count']:,} votes)")
-            st.markdown(f"🏷️ **Genres:** `{target['genres'] or 'N/A'}`")
+            st.markdown(f"🏷️ **Genres:** `{parsed_genres}`")
             st.markdown(f"🎬 **Director:** **{target['director']}**")
-            st.markdown(f"👥 **Cast:** {target['cast']}")
+            st.markdown(f"👥 **Cast:** {parsed_cast}")
             st.markdown(f"⏱️ **Runtime:** {target.get('runtime_display', 'Runtime N/A')}")
 
             # Three-State Tracking Controls

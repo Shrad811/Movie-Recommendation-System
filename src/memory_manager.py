@@ -5,8 +5,13 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from src.metadata_parser import extract_actors, extract_genres
+
 DEFAULT_MEMORY_FILE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "user_memory.json"
+)
+DEFAULT_MOVIES_CSV = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "movies.csv"
 )
 
 VALID_STATES = {"default", "watchlist", "watched"}
@@ -32,6 +37,12 @@ class MemoryManager:
             "interaction_history": [],
         }
         self.load()
+        if (
+            os.path.abspath(self.memory_file) == os.path.abspath(DEFAULT_MEMORY_FILE)
+            and self.needs_profile_migration()
+            and os.path.exists(DEFAULT_MOVIES_CSV)
+        ):
+            self._auto_migrate_from_csv(DEFAULT_MOVIES_CSV)
 
     def load(self) -> None:
         """Load persistent user memory from JSON file if exists."""
@@ -157,7 +168,7 @@ class MemoryManager:
 
         # Update Genres
         raw_genres = str(movie_data.get("genres", ""))
-        genres_list = [g.strip() for g in raw_genres.split() if g.strip()]
+        genres_list = extract_genres(raw_genres)
         for genre in genres_list:
             curr = profile["favorite_genres"].get(genre, 0)
             new_val = max(0, curr + weight_delta)
@@ -168,7 +179,7 @@ class MemoryManager:
 
         # Update Director
         raw_director = str(movie_data.get("director", "")).strip()
-        if raw_director:
+        if raw_director and raw_director.lower() not in {"unknown", "nan", "n/a"}:
             curr = profile["favorite_directors"].get(raw_director, 0)
             new_val = max(0, curr + weight_delta)
             if new_val > 0:
@@ -176,10 +187,10 @@ class MemoryManager:
             elif raw_director in profile["favorite_directors"]:
                 del profile["favorite_directors"][raw_director]
 
-        # Update Actors (top 3)
+        # Update Actors (top 3 full names)
         raw_cast = str(movie_data.get("cast", "")).strip()
         if raw_cast:
-            actors = [a.strip() for a in raw_cast.split() if len(a.strip()) > 2][:3]
+            actors = extract_actors(raw_cast, max_actors=3)
             for actor in actors:
                 curr = profile["favorite_actors"].get(actor, 0)
                 new_val = max(0, curr + weight_delta)
@@ -254,3 +265,79 @@ class MemoryManager:
             "interaction_history": [],
         }
         self.save()
+
+    def needs_profile_migration(self) -> bool:
+        """Detect if user_profile contains fragmented single-word actor/genre tokens."""
+        profile = self.get_user_profile()
+        fav_actors = profile.get("favorite_actors", {})
+        fav_genres = profile.get("favorite_genres", {})
+
+        has_single_word_actor = any(" " not in k.strip() for k in fav_actors.keys() if k.strip())
+        has_split_genre = any(g in fav_genres for g in ("Science", "Fiction", "TV", "Movie"))
+        return bool(self.data.get("movie_states")) and (has_single_word_actor or has_split_genre)
+
+    def rebuild_profile_from_lookup(self, movie_lookup: Dict[str, Dict[str, Any]]) -> bool:
+        """Rebuild favorite_genres, favorite_directors, and favorite_actors cleanly from movie_states."""
+        states = self.data.get("movie_states", {})
+        if not states or not movie_lookup:
+            return False
+
+        self.data["user_profile"] = {
+            "favorite_genres": {},
+            "favorite_directors": {},
+            "favorite_actors": {},
+        }
+
+        for mid_str, info in states.items():
+            if not isinstance(info, dict):
+                continue
+            status = str(info.get("status", "default")).lower()
+            if status in ("watched", "watchlist"):
+                movie_data = movie_lookup.get(str(mid_str))
+                if movie_data:
+                    self._update_affinities(movie_data, status, "default")
+
+        self.save()
+        return True
+
+    def rebuild_profile_from_df(self, df: Any) -> bool:
+        """Rebuild user_profile from a pandas DataFrame containing id, genres, director, cast."""
+        if df is None or getattr(df, "empty", True):
+            return False
+        lookup: Dict[str, Dict[str, Any]] = {}
+        for _, row in df[["id", "genres", "director", "cast"]].iterrows():
+            lookup[str(int(row["id"]))] = {
+                "genres": str(row.get("genres", "") or ""),
+                "director": str(row.get("director", "") or ""),
+                "cast": str(row.get("cast", "") or ""),
+            }
+        return self.rebuild_profile_from_lookup(lookup)
+
+    def _auto_migrate_from_csv(self, csv_path: str) -> None:
+        """Lightweight startup migration from movies.csv when fragmented profile entries exist."""
+        try:
+            import csv
+            target_ids = {
+                str(mid)
+                for mid, info in self.data.get("movie_states", {}).items()
+                if isinstance(info, dict) and info.get("status") in ("watched", "watchlist")
+            }
+            if not target_ids:
+                return
+            lookup: Dict[str, Dict[str, Any]] = {}
+            with open(csv_path, "r", encoding="utf-8", errors="replace") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    rid = str(row.get("id", "")).strip()
+                    if rid in target_ids:
+                        lookup[rid] = {
+                            "genres": row.get("genres", ""),
+                            "director": row.get("director", ""),
+                            "cast": row.get("cast", ""),
+                        }
+                        if len(lookup) == len(target_ids):
+                            break
+            if lookup:
+                self.rebuild_profile_from_lookup(lookup)
+        except Exception:
+            pass

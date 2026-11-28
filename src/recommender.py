@@ -11,6 +11,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from src.data_loader import SELECTED_FEATURES, load_movies_data
+from src.metadata_parser import extract_actors, extract_genres
 
 DEFAULT_CACHE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"
@@ -339,11 +340,11 @@ class MovieRecommender:
 
                 score = 0.0
                 if fav_genres:
-                    score += sum(fav_genres.get(g, 0) for g in g_str.split())
+                    score += sum(fav_genres.get(g, 0) for g in extract_genres(g_str))
                 if fav_directors and d_str:
                     score += fav_directors.get(d_str, 0) * 2.0
                 if fav_actors and c_str:
-                    score += sum(fav_actors.get(a, 0) for a in c_str.split()[:3]) * 1.5
+                    score += sum(fav_actors.get(a, 0) for a in extract_actors(c_str, max_actors=3)) * 1.5
 
                 profile_scores[i] = score
 

@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.memory_manager import MemoryManager
+from src.metadata_parser import extract_actors, extract_genres
 
 
 class TestMemoryManager(unittest.TestCase):
@@ -102,6 +103,66 @@ class TestMemoryManager(unittest.TestCase):
         reloaded.reset_memory()
         self.assertEqual(reloaded.get_watched(), [])
         self.assertEqual(reloaded.data["interaction_history"], [])
+
+    def test_extract_actors_and_genres_parsing(self):
+        # Space-separated TMDB strings with suffixes, initials, and particles
+        cast_str = "Robert Downey Jr. Samuel L. Jackson Jean-Claude Van Damme Benicio del Toro Chris Evans"
+        actors = extract_actors(cast_str, max_actors=5)
+        self.assertEqual(
+            actors,
+            [
+                "Robert Downey Jr.",
+                "Samuel L. Jackson",
+                "Jean-Claude Van Damme",
+                "Benicio del Toro",
+                "Chris Evans",
+            ],
+        )
+
+        # Comma / pipe delimited strings
+        self.assertEqual(extract_actors("Scarlett Johansson, Mark Ruffalo | Chris Hemsworth", max_actors=3), [
+            "Scarlett Johansson",
+            "Mark Ruffalo",
+            "Chris Hemsworth",
+        ])
+
+        # Multi-word genres
+        self.assertEqual(
+            extract_genres("Action Adventure Science Fiction TV Movie"),
+            ["Action", "Adventure", "Science Fiction", "TV Movie"],
+        )
+
+    def test_profile_migration_fixes_fragmented_names(self):
+        sample_movie = {
+            "genres": "Action Adventure Science Fiction",
+            "director": "Joss Whedon",
+            "cast": "Robert Downey Jr. Chris Evans Scarlett Johansson",
+        }
+        # Simulate legacy corrupted profile
+        self.memory.data["movie_states"]["24428"] = {
+            "title": "The Avengers",
+            "status": "watched",
+            "updated_at": "2026-11-28T13:02:51+00:00",
+        }
+        self.memory.data["user_profile"] = {
+            "favorite_genres": {"Action": 2, "Science": 2, "Fiction": 2},
+            "favorite_directors": {"Joss Whedon": 2},
+            "favorite_actors": {"Robert": 2, "Downey": 2, "Jr.": 2},
+        }
+        self.memory.save()
+
+        self.assertTrue(self.memory.needs_profile_migration())
+        self.memory.rebuild_profile_from_lookup({"24428": sample_movie})
+        self.assertFalse(self.memory.needs_profile_migration())
+
+        profile = self.memory.get_user_profile()
+        self.assertIn("Science Fiction", profile["favorite_genres"])
+        self.assertNotIn("Science", profile["favorite_genres"])
+        self.assertEqual(profile["favorite_actors"], {
+            "Robert Downey Jr.": 2,
+            "Chris Evans": 2,
+            "Scarlett Johansson": 2,
+        })
 
 
 if __name__ == "__main__":

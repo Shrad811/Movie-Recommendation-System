@@ -2,8 +2,7 @@
   "user_profile": {
     "favorite_genres": {
       "Action": 13,
-      "Science": 11,
-      "Fiction": 11,
+      "Science Fiction": 11,
       "Adventure": 13,
       "Comedy": 2
     },
@@ -15,18 +14,22 @@
       "Peyton Reed": 2
     },
     "favorite_actors": {
-      "Robert": 7,
-      "Downey": 6,
-      "Jr.": 6,
-      "Ryan": 2,
-      "Reynolds": 2,
-      "Morena": 2,
-      "Chris": 3,
-      "Evans": 3,
-      "Samuel": 2,
-      "Paul": 2,
-      "Rudd": 2,
-      "Michael": 2
+      "Robert Downey Jr.": 7,
+      "Terrence Howard": 1,
+      "Jeff Bridges": 1,
+      "Chris Hemsworth": 2,
+      "Mark Ruffalo": 4,
+      "Gwyneth Paltrow": 1,
+      "Don Cheadle": 1,
+      "Ryan Reynolds": 2,
+      "Morena Baccarin": 2,
+      "Ed Skrein": 2,
+      "Chris Evans": 5,
+      "Scarlett Johansson": 3,
+      "Samuel L. Jackson": 2,
+      "Paul Rudd": 2,
+      "Michael Douglas": 2,
+      "Evangeline Lilly": 2
     }
   },
   "movie_states": {
