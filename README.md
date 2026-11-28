@@ -1,6 +1,6 @@
 # 🎬 Movie Recommendation System
 
-A modular, stateful Python Movie Recommendation application upgraded from [`Movie_Recommendation_System.ipynb`](file:///C:/Users/Shrad/.gemini/antigravity/scratch/movie-recommendation-system/Movie_Recommendation_System.ipynb).
+A modular, stateful Python Movie Recommendation application upgraded from [`Movie_Recommendation_System.ipynb`](Movie_Recommendation_System.ipynb).
 
 The system preserves the machine learning pipeline from the notebook (NLP Content-Based Filtering using TF-IDF and Cosine Similarity on `data/movies.csv` across genres, keywords, tagline, cast, and director) while adding a curated **Home Page Discovery system**, a **Three-State Movie Tracking system**, an extensible **User Memory Manager**, an interactive **CLI**, and a modern **Streamlit Web Dashboard**.
 
@@ -40,7 +40,7 @@ The system preserves the machine learning pipeline from the notebook (NLP Conten
   - Contextual **"← Back to Search Results"** button on the detail page to return to the active results list.
 
 ### 4. 🧬 Extensible User Memory & Preference System
-- Backed by persistent storage in [`user_memory.json`](file:///C:/Users/Shrad/.gemini/antigravity/scratch/movie-recommendation-system/user_memory.json).
+- Backed by persistent storage in `user_memory.json` (auto-created at runtime and ignored by Git).
 - **Data Schema**:
   ```json
   {
@@ -73,49 +73,63 @@ The system preserves the machine learning pipeline from the notebook (NLP Conten
 ## 📁 Project Structure
 
 ```
-movie-recommendation-system/
+Movie-Recommendation-System/
 ├── Movie_Recommendation_System.ipynb  # Reference prototype notebook
 ├── data/
-│   ├── movies.csv                    # 5,803-row TMDB dataset (synced up to 2026)
-│   └── similarity_matrix.npz         # Cached sparse TF-IDF matrix for instant startup
+│   └── movies.csv                    # 5,803-row TMDB dataset (synced up to 2026)
 ├── src/
 │   ├── __init__.py
 │   ├── data_loader.py                # Dataset validation, deduplication & sanitization
 │   ├── memory_manager.py             # MemoryManager with schema validation & persistence
+│   ├── metadata_parser.py            # Multi-word actor & genre parsing helpers
 │   ├── poster_service.py             # Thread-safe TMDB poster fetcher & concurrent prefetching
 │   └── recommender.py                # Core engine: Sparse TF-IDF + Cosine Sim + IMDb Ranking
-├── app.py                            # Streamlit Web Application
-├── main.py                           # Interactive CLI Application
-├── update_dataset.py                 # Standalone TMDB dataset updater CLI (syncs up to 2026)
 ├── tests/
 │   ├── __init__.py
-│   ├── test_memory_manager.py        # Unit tests for 3-state tracking, corruption guard & reset
+│   ├── test_memory_manager.py        # Unit tests for 3-state tracking, migration & reset
 │   ├── test_poster_service.py        # Unit tests for TMDB poster caching & batch prefetching
 │   ├── test_recommender.py           # Unit tests for sparse TF-IDF, parity & cache invalidation
 │   └── test_update_dataset.py        # Unit tests for TMDB dataset sync & rate-limit backoff
+├── .streamlit/
+│   └── secrets.toml.example          # Template for Streamlit secrets
 ├── .env.example                      # Template for TMDB_API_KEY
+├── .gitignore                        # Ignores runtime state, caches, secrets & venvs
+├── app.py                            # Streamlit Web Application
+├── main.py                           # Interactive CLI Application
+├── update_dataset.py                 # Standalone TMDB dataset updater CLI (syncs up to 2026)
 ├── requirements.txt                  # Python dependencies
-├── user_memory.json                  # Active user state & history (auto-created)
 └── README.md
 ```
+
+> **Note:** Runtime files (`user_memory.json`, `poster_cache.json`, `data/similarity_matrix.npz`, `.env`, and `.streamlit/secrets.toml`) are generated or configured locally at runtime and are excluded from version control via `.gitignore`.
 
 ---
 
 ## 🛠️ Installation & Setup
 
-1. **Navigate to the project root**:
-   ```powershell
-   cd C:\Users\Shrad\.gemini\antigravity\scratch\movie-recommendation-system
+1. **Clone the repository**:
+   ```bash
+   git clone https://github.com/Shrad811/Movie-Recommendation-System.git
+   cd Movie-Recommendation-System
    ```
 
-2. **Install dependencies**:
-   ```powershell
+2. **Create and activate a virtual environment** *(recommended)*:
+   ```bash
+   python -m venv .venv
+   # On macOS/Linux:
+   source .venv/bin/activate
+   # On Windows:
+   .venv\Scripts\activate
+   ```
+
+3. **Install dependencies**:
+   ```bash
    pip install -r requirements.txt
    ```
 
-3. **Configure TMDB API Key (Optional, for Live Movie Posters & Dataset Sync)**:
+4. **Configure TMDB API Key (Optional, for Live Movie Posters & Dataset Sync)**:
    - Get a free API key at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api).
-   - Create a `.env` file in the project root (or `.streamlit/secrets.toml`):
+   - Create a `.env` file in the repository root (or `.streamlit/secrets.toml`):
      ```env
      TMDB_API_KEY="your_tmdb_api_key_here"
      ```

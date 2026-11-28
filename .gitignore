@@ -17,9 +17,11 @@ env/
 # Streamlit
 .streamlit/*
 !.streamlit/secrets.toml.example
+.streamlit/secrets.toml
 
-# Environment & Poster Cache
+# Environment, Runtime State & Poster Cache (auto-created at runtime)
 .env
+user_memory.json
 poster_cache.json
 
 # OS specific files
