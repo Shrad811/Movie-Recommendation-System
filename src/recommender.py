@@ -48,7 +48,12 @@ class MovieRecommender:
         self.movie_name_list = self.df["title"].astype(str).tolist()
 
         # 2. Check cached similarity matrix
-        if self.use_cache and os.path.exists(SIMILARITY_CACHE_FILE):
+        csv_file = self.csv_path or os.path.join(DEFAULT_CACHE_DIR, "movies.csv")
+        csv_mtime = os.path.getmtime(csv_file) if os.path.exists(csv_file) else 0
+        cache_mtime = os.path.getmtime(SIMILARITY_CACHE_FILE) if os.path.exists(SIMILARITY_CACHE_FILE) else 0
+
+        # Invalidate cache if csv modification time is newer than cache or file is missing
+        if self.use_cache and os.path.exists(SIMILARITY_CACHE_FILE) and cache_mtime >= csv_mtime:
             try:
                 data = np.load(SIMILARITY_CACHE_FILE)
                 if "similarity" in data and data["similarity"].shape == (len(self.df), len(self.df)):

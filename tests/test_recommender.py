@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import tempfile
+from unittest.mock import patch
 from src.memory_manager import MemoryManager
 from src.recommender import MovieRecommender
 
@@ -173,6 +174,33 @@ class TestMovieRecommender(unittest.TestCase):
         finally:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
+
+    def test_cache_invalidation_when_dataset_updated(self):
+        """Verify TF-IDF matrix is automatically rebuilt when dataset row count or mtime changes."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_csv = os.path.join(tmpdir, "test_movies.csv")
+            tmp_cache = os.path.join(tmpdir, "test_similarity.npz")
+
+            # 1. Create initial 2-row dataset
+            sub_df = self.recommender.df.head(2).copy()
+            sub_df.to_csv(tmp_csv, index=False)
+
+            with patch("src.recommender.SIMILARITY_CACHE_FILE", tmp_cache):
+                rec1 = MovieRecommender(csv_path=tmp_csv, use_cache=True)
+                self.assertEqual(rec1.similarity.shape, (2, 2))
+                self.assertTrue(os.path.exists(tmp_cache))
+
+                # 2. Append a 3rd movie to CSV
+                sub_df_expanded = self.recommender.df.head(3).copy()
+                sub_df_expanded.to_csv(tmp_csv, index=False)
+
+                # Ensure mtime is newer
+                new_time = os.path.getmtime(tmp_cache) + 10
+                os.utime(tmp_csv, (new_time, new_time))
+
+                # 3. Next initialization must recompute similarity matrix
+                rec2 = MovieRecommender(csv_path=tmp_csv, use_cache=True)
+                self.assertEqual(rec2.similarity.shape, (3, 3))
 
 
 if __name__ == "__main__":
