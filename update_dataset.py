@@ -1,7 +1,7 @@
 """TMDB Dataset Updater Script.
 
-Fetches popular and top-rated movies released after the current dataset's latest date (up to 2026)
-via the TMDB API, normalizes them to match the exact schema of data/movies.csv,
+Fetches popular and top-rated movies released after the current dataset's latest date
+via the TMDB API, normalizes them to match the exact schema of ``data/movies.csv``,
 and safely appends them without duplicating existing movies.
 """
 
@@ -9,6 +9,7 @@ import argparse
 import concurrent.futures
 from datetime import date, datetime
 import json
+import logging
 import os
 import shutil
 import sys
@@ -17,7 +18,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import pandas as pd
 import requests
 
-# Add project root to sys.path
+# Ensure project root is on sys.path
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
@@ -30,9 +31,12 @@ from src.poster_service import (
     get_tmdb_api_key,
 )
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_CSV_PATH = os.path.join(PROJECT_ROOT, "data", "movies.csv")
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
+TMDB_MAX_DISCOVER_PAGES = 500
 
 EXPECTED_COLUMNS = [
     "index",
@@ -69,40 +73,39 @@ def fetch_with_retry(
     max_retries: int = 5,
     timeout: int = 10,
 ) -> Optional[Dict[str, Any]]:
-    """Execute GET request with exponential backoff on HTTP 429 / rate limits."""
+    """Execute a GET request with exponential backoff on HTTP 429 rate limits."""
+    headers = {"Accept": "application/json"}
     for attempt in range(max_retries):
         try:
-            resp = session.get(url, params=params, timeout=timeout)
+            resp = session.get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 200:
                 return resp.json()
-            elif resp.status_code == 429:
+            if resp.status_code == 429:
                 retry_after = resp.headers.get("Retry-After")
                 sleep_time = float(retry_after) if retry_after else (1.5 ** attempt)
                 time.sleep(sleep_time)
                 continue
-            elif resp.status_code in (401, 403, 404):
+            if resp.status_code in (401, 403, 404):
                 return None
-            else:
-                time.sleep(1.0)
-        except requests.RequestException:
+            time.sleep(1.0)
+        except requests.RequestException as exc:
+            logger.debug("Request failed on attempt %d for %s: %s", attempt + 1, url, exc)
             time.sleep(1.0)
     return None
 
 
 def get_dataset_info(csv_path: str = DEFAULT_CSV_PATH) -> Tuple[pd.DataFrame, Set[int], str, int]:
-    """Inspect dataset and return (df, existing_ids, max_release_date, max_index)."""
+    """Inspect dataset and return ``(df, existing_ids, max_release_date, max_index)``."""
     if not os.path.exists(csv_path):
         raise FileNotFoundError(f"Dataset not found at {csv_path}")
 
     df = pd.read_csv(csv_path)
-
-    # Validate id column
     if "id" not in df.columns:
         raise ValueError("Dataset missing 'id' column.")
 
-    existing_ids = set(df["id"].dropna().astype(int).tolist())
+    numeric_ids = pd.to_numeric(df["id"], errors="coerce").dropna().astype(int)
+    existing_ids = set(numeric_ids.tolist())
 
-    # Find latest release date
     if "release_date" in df.columns:
         dates = df["release_date"].dropna().astype(str).str.strip()
         valid_dates = dates[dates.str.match(r"^\d{4}-\d{2}-\d{2}$")]
@@ -110,9 +113,8 @@ def get_dataset_info(csv_path: str = DEFAULT_CSV_PATH) -> Tuple[pd.DataFrame, Se
     else:
         max_date = "2017-01-01"
 
-    # Find max index
-    if "index" in df.columns:
-        max_index = int(df["index"].max()) if not df["index"].empty else len(df) - 1
+    if "index" in df.columns and not df["index"].dropna().empty:
+        max_index = int(pd.to_numeric(df["index"], errors="coerce").max())
     else:
         max_index = len(df) - 1
 
@@ -120,23 +122,19 @@ def get_dataset_info(csv_path: str = DEFAULT_CSV_PATH) -> Tuple[pd.DataFrame, Se
 
 
 def normalize_tmdb_movie(details: Dict[str, Any], movie_index: int) -> Dict[str, Any]:
-    """Normalize a TMDB movie details payload (with appended credits & keywords) to movies.csv schema."""
-    # 1. Genres: space-separated
+    """Normalize a TMDB movie payload (with appended credits & keywords) to ``movies.csv`` schema."""
     genre_names = [g["name"] for g in details.get("genres", []) if "name" in g]
     genres_str = " ".join(genre_names)
 
-    # 2. Keywords: space-separated
     kw_list = details.get("keywords", {}).get("keywords", [])
     kw_names = [k["name"] for k in kw_list if "name" in k]
     keywords_str = " ".join(kw_names)
 
-    # 3. Cast: space-separated top 5 actors
     credits_data = details.get("credits", {})
     cast_list = credits_data.get("cast", [])
     top_cast = [c["name"] for c in cast_list[:5] if "name" in c]
     cast_str = " ".join(top_cast)
 
-    # 4. Director: first crew member with job == 'Director'
     crew_list = credits_data.get("crew", [])
     director_name = ""
     for member in crew_list:
@@ -144,36 +142,30 @@ def normalize_tmdb_movie(details: Dict[str, Any], movie_index: int) -> Dict[str,
             director_name = member.get("name", "")
             break
 
-    # 5. Production companies & countries & spoken languages as JSON strings
-    prod_companies = json.dumps(details.get("production_companies", []))
-    prod_countries = json.dumps(details.get("production_countries", []))
-    spoken_langs = json.dumps(details.get("spoken_languages", []))
-    crew_json = json.dumps(crew_list)
-
     return {
         "index": movie_index,
         "budget": int(details.get("budget", 0) or 0),
         "genres": genres_str,
         "homepage": details.get("homepage") or "",
-        "id": int(details.get("id")),
+        "id": int(details["id"]),
         "keywords": keywords_str,
         "original_language": details.get("original_language") or "en",
         "original_title": details.get("original_title") or details.get("title") or "",
         "overview": details.get("overview") or "",
         "popularity": float(details.get("popularity", 0.0) or 0.0),
-        "production_companies": prod_companies,
-        "production_countries": prod_countries,
+        "production_companies": json.dumps(details.get("production_companies", [])),
+        "production_countries": json.dumps(details.get("production_countries", [])),
         "release_date": details.get("release_date") or "",
         "revenue": int(details.get("revenue", 0) or 0),
         "runtime": float(details.get("runtime") or 0.0),
-        "spoken_languages": spoken_langs,
+        "spoken_languages": json.dumps(details.get("spoken_languages", [])),
         "status": details.get("status") or "Released",
         "tagline": details.get("tagline") or "",
         "title": details.get("title") or "",
         "vote_average": float(details.get("vote_average", 0.0) or 0.0),
         "vote_count": int(details.get("vote_count", 0) or 0),
         "cast": cast_str,
-        "crew": crew_json,
+        "crew": json.dumps(crew_list),
         "director": director_name,
     }
 
@@ -187,13 +179,14 @@ def discover_movie_ids(
     sort_by: str = "vote_count.desc",
     max_pages: int = 50,
 ) -> List[int]:
-    """Query TMDB /discover/movie across pages, collecting matching movie IDs."""
+    """Query TMDB ``/discover/movie`` across pages and return deduplicated movie IDs."""
     discovered_ids: List[int] = []
-    seen = set()
+    seen: Set[int] = set()
+    capped_pages = max(1, min(max_pages, TMDB_MAX_DISCOVER_PAGES))
 
-    print(f"\n🔍 Discovering movies from {start_date} to {end_date} (min votes: {min_votes}, sort: {sort_by})...")
+    print(f"\nDiscovering movies from {start_date} to {end_date} (min votes: {min_votes}, sort: {sort_by})...")
 
-    for page in range(1, max_pages + 1):
+    for page in range(1, capped_pages + 1):
         params = {
             "api_key": api_key,
             "sort_by": sort_by,
@@ -216,14 +209,15 @@ def discover_movie_ids(
                 seen.add(mid)
                 discovered_ids.append(mid)
 
-        total_pages = data.get("total_pages", 1)
-        sys.stdout.write(f"\r  Discovered {len(discovered_ids)} candidate movies (Page {page}/{min(max_pages, total_pages)})...")
+        total_pages = int(data.get("total_pages", 1) or 1)
+        target_pages = min(capped_pages, total_pages)
+        sys.stdout.write(f"\r  Discovered {len(discovered_ids)} candidate movies (Page {page}/{target_pages})...")
         sys.stdout.flush()
 
         if page >= total_pages:
             break
 
-    print(f"\n  Done! Found {len(discovered_ids)} candidate movies via TMDB Discover.")
+    print(f"\n  Done. Found {len(discovered_ids)} candidate movies via TMDB Discover.")
     return discovered_ids
 
 
@@ -232,7 +226,7 @@ def fetch_movie_detail(
     api_key: str,
     movie_id: int,
 ) -> Optional[Dict[str, Any]]:
-    """Fetch movie details with appended credits and keywords."""
+    """Fetch full TMDB movie details with appended credits and keywords."""
     url = f"{TMDB_BASE_URL}/movie/{movie_id}"
     params = {
         "api_key": api_key,
@@ -242,13 +236,25 @@ def fetch_movie_detail(
 
 
 def create_backup(csv_path: str) -> str:
-    """Create timestamped backup of the dataset."""
+    """Create a timestamped backup copy of the dataset CSV."""
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    dir_name = os.path.dirname(csv_path)
+    dir_name = os.path.dirname(os.path.abspath(csv_path))
     base_name = os.path.splitext(os.path.basename(csv_path))[0]
     backup_path = os.path.join(dir_name, f"{base_name}_backup_{ts}.csv")
     shutil.copy2(csv_path, backup_path)
     return backup_path
+
+
+def _validate_inputs(pages: int, min_votes: int, workers: int, end_date: Optional[str]) -> None:
+    """Validate CLI/function arguments before making network calls."""
+    if pages < 1:
+        raise ValueError("--pages must be at least 1.")
+    if min_votes < 0:
+        raise ValueError("--min-votes cannot be negative.")
+    if workers < 1:
+        raise ValueError("--workers must be at least 1.")
+    if end_date:
+        datetime.strptime(end_date, "%Y-%m-%d")
 
 
 def update_dataset(
@@ -264,103 +270,93 @@ def update_dataset(
     dry_run: bool = False,
     no_backup: bool = False,
 ) -> Dict[str, Any]:
-    """Run full pipeline: discover, fetch, normalize, pre-populate posters, and append to dataset."""
-    # 1. Resolve API key
+    """Run the dataset sync pipeline: discover, fetch, normalize, cache posters, and write safely."""
+    _validate_inputs(pages=pages, min_votes=min_votes, workers=workers, end_date=end_date)
+
     key = (api_key or "").strip() or get_tmdb_api_key()
     if not key:
         raise ValueError(
-            "TMDB API Key not found. Please provide --api-key or configure TMDB_API_KEY in .env, "
+            "TMDB API Key not found. Provide --api-key or configure TMDB_API_KEY in .env, "
             ".streamlit/secrets.toml, or environment variables."
         )
 
-    # 2. Inspect existing dataset
     df, existing_ids, max_release_date, max_index = get_dataset_info(csv_path)
-    print(f"📊 Loaded existing dataset from {csv_path}: {len(df)} movies (Max Date: {max_release_date})")
+    print(f"Loaded existing dataset from {csv_path}: {len(df)} movies (Max Date: {max_release_date})")
 
-    # 3. Determine date window
-    if start_year:
-        start_date = f"{start_year}-01-01"
-    else:
-        start_date = max_release_date or "2017-01-01"
+    start_date = f"{start_year}-01-01" if start_year else (max_release_date or "2017-01-01")
+    resolved_end_date = end_date or date.today().isoformat()
 
-    if not end_date:
-        end_date = date.today().isoformat()
-
-    # 4. Discover movies
     session = requests.Session()
-    candidate_ids = discover_movie_ids(
-        session=session,
-        api_key=key,
-        start_date=start_date,
-        end_date=end_date,
-        min_votes=min_votes,
-        sort_by=sort_by,
-        max_pages=pages,
-    )
+    try:
+        candidate_ids = discover_movie_ids(
+            session=session,
+            api_key=key,
+            start_date=start_date,
+            end_date=resolved_end_date,
+            min_votes=min_votes,
+            sort_by=sort_by,
+            max_pages=pages,
+        )
 
-    # 5. Filter target IDs
-    new_ids = [mid for mid in candidate_ids if mid not in existing_ids]
-    existing_in_candidates = [mid for mid in candidate_ids if mid in existing_ids]
+        new_ids = [mid for mid in candidate_ids if mid not in existing_ids]
+        existing_in_candidates = [mid for mid in candidate_ids if mid in existing_ids]
 
-    print(f"  • New movies to fetch: {len(new_ids)}")
-    if update_existing:
-        print(f"  • Existing movies to refresh: {len(existing_in_candidates)}")
-        ids_to_fetch = candidate_ids
-    else:
-        ids_to_fetch = new_ids
+        print(f"  - New movies to fetch: {len(new_ids)}")
+        if update_existing:
+            print(f"  - Existing movies to refresh: {len(existing_in_candidates)}")
+            ids_to_fetch = candidate_ids
+        else:
+            ids_to_fetch = new_ids
 
-    if not ids_to_fetch:
-        print("✅ No new movies to fetch. Dataset is already up-to-date!")
-        return {
-            "new_count": 0,
-            "updated_count": 0,
-            "total_movies": len(df),
-            "backup_created": None,
-        }
+        if not ids_to_fetch:
+            print("No new movies to fetch. Dataset is already up to date.")
+            return {
+                "new_count": 0,
+                "updated_count": 0,
+                "total_movies": len(df),
+                "backup_created": None,
+            }
 
-    # 6. Fetch details concurrently
-    print(f"\n⚡ Fetching details & credits for {len(ids_to_fetch)} movies (workers={workers})...")
-    fetched_details: List[Dict[str, Any]] = []
+        print(f"\nFetching details & credits for {len(ids_to_fetch)} movies (workers={workers})...")
+        fetched_details: List[Dict[str, Any]] = []
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-        future_to_id = {
-            executor.submit(fetch_movie_detail, session, key, mid): mid
-            for mid in ids_to_fetch
-        }
-        completed = 0
-        total = len(future_to_id)
-        for future in concurrent.futures.as_completed(future_to_id):
-            completed += 1
-            detail = future.result()
-            if detail and isinstance(detail, dict) and "id" in detail:
-                fetched_details.append(detail)
-            if completed % 10 == 0 or completed == total:
-                sys.stdout.write(f"\r  Progress: {completed}/{total} ({(completed/total)*100:.1f}%)")
-                sys.stdout.flush()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+            future_to_id = {
+                executor.submit(fetch_movie_detail, session, key, mid): mid
+                for mid in ids_to_fetch
+            }
+            completed = 0
+            total = len(future_to_id)
+            for future in concurrent.futures.as_completed(future_to_id):
+                completed += 1
+                detail = future.result()
+                if detail and isinstance(detail, dict) and "id" in detail:
+                    fetched_details.append(detail)
+                if completed % 10 == 0 or completed == total:
+                    sys.stdout.write(f"\r  Progress: {completed}/{total} ({(completed / total) * 100:.1f}%)")
+                    sys.stdout.flush()
 
-    print(f"\n  Successfully fetched details for {len(fetched_details)} movies.")
+        print(f"\n  Successfully fetched details for {len(fetched_details)} movies.")
+    finally:
+        session.close()
 
-    # 7. Pre-populate poster cache
+    # Pre-populate poster cache from already-fetched movie details
     _load_disk_cache()
     cached_posters_count = 0
     for detail in fetched_details:
-        mid_str = str(detail["id"])
         poster_path = detail.get("poster_path")
         if poster_path:
-            poster_url = f"{TMDB_IMAGE_BASE}{poster_path}"
-            _DISK_CACHE[mid_str] = poster_url
+            _DISK_CACHE[str(detail["id"])] = f"{TMDB_IMAGE_BASE}{poster_path}"
             cached_posters_count += 1
 
     if cached_posters_count > 0:
         _save_disk_cache()
-        print(f"🖼️ Pre-populated poster cache with {cached_posters_count} poster URLs in {POSTER_CACHE_FILE}")
+        print(f"Pre-populated poster cache with {cached_posters_count} poster URLs in {POSTER_CACHE_FILE}")
 
-    # 8. Normalize records
     new_rows: List[Dict[str, Any]] = []
     current_index = max_index + 1
     updated_count = 0
 
-    # Handle existing movie updates if enabled
     if update_existing and existing_in_candidates:
         fetched_dict = {d["id"]: d for d in fetched_details}
         for mid in existing_in_candidates:
@@ -372,16 +368,13 @@ def update_dataset(
                 df.loc[mask, "popularity"] = float(d.get("popularity", 0.0) or 0.0)
                 updated_count += 1
 
-    # Prepare new movie rows
     for detail in fetched_details:
         if detail["id"] not in existing_ids:
-            row = normalize_tmdb_movie(detail, current_index)
-            new_rows.append(row)
+            new_rows.append(normalize_tmdb_movie(detail, current_index))
             current_index += 1
 
-    print(f"✨ Formatted {len(new_rows)} new movie records.")
+    print(f"Formatted {len(new_rows)} new movie records.")
 
-    # 9. Dry-run check
     if dry_run:
         print(f"\n[DRY RUN] Would append {len(new_rows)} new movies and update {updated_count} existing movies.")
         print(f"[DRY RUN] Changes were NOT written to {csv_path}.")
@@ -392,28 +385,29 @@ def update_dataset(
             "backup_created": None,
         }
 
-    # 10. Backup original dataset
     backup_file = None
     if not no_backup and (new_rows or updated_count > 0):
         backup_file = create_backup(csv_path)
-        print(f"💾 Created safety backup at: {backup_file}")
+        print(f"Created safety backup at: {backup_file}")
 
-    # 11. Append and save updated dataset
     if new_rows:
         new_df = pd.DataFrame(new_rows)
-        # Ensure column ordering matches original
         cols = [c for c in EXPECTED_COLUMNS if c in df.columns]
         new_df = new_df[cols]
         updated_df = pd.concat([df, new_df], ignore_index=True)
     else:
         updated_df = df
 
-    updated_df.to_csv(csv_path, index=False)
-    print(f"🎉 Successfully updated {csv_path}!")
-    print(f"  • Previous movies count: {len(df)}")
-    print(f"  • New movies appended:   {len(new_rows)}")
-    print(f"  • Existing refreshed:    {updated_count}")
-    print(f"  • New total count:       {len(updated_df)}")
+    # Atomic CSV write to prevent partial file corruption
+    temp_csv = f"{csv_path}.tmp"
+    updated_df.to_csv(temp_csv, index=False)
+    os.replace(temp_csv, csv_path)
+
+    print(f"Successfully updated {csv_path}!")
+    print(f"  - Previous movies count: {len(df)}")
+    print(f"  - New movies appended:   {len(new_rows)}")
+    print(f"  - Existing refreshed:    {updated_count}")
+    print(f"  - New total count:       {len(updated_df)}")
 
     return {
         "new_count": len(new_rows),
@@ -423,24 +417,35 @@ def update_dataset(
     }
 
 
-def main():
-    """CLI entrypoint."""
+def build_arg_parser() -> argparse.ArgumentParser:
+    """Create CLI argument parser for dataset synchronization."""
     parser = argparse.ArgumentParser(
-        description="TMDB Dataset Updater: Fetch and sync recent popular movies into data/movies.csv"
+        description="TMDB Dataset Updater: Fetch and sync recent popular movies into data/movies.csv."
     )
-    parser.add_argument("--api-key", type=str, default="", help="TMDB API Key (or set in .env / secrets)")
+    parser.add_argument("--api-key", type=str, default="", help="TMDB API Key (or configure in .env / secrets.toml)")
     parser.add_argument("--csv-path", type=str, default=DEFAULT_CSV_PATH, help="Path to movies.csv dataset")
-    parser.add_argument("--pages", type=int, default=50, help="Number of TMDB discover pages (20/page, default: 50)")
+    parser.add_argument("--pages", type=int, default=50, help="TMDB discover pages to fetch (20/page, max 500, default: 50)")
     parser.add_argument("--min-votes", type=int, default=150, help="Minimum vote count threshold (default: 150)")
     parser.add_argument("--start-year", type=int, default=None, help="Start year (default: auto-detected from dataset)")
     parser.add_argument("--end-date", type=str, default=None, help="End date YYYY-MM-DD (default: today)")
-    parser.add_argument("--sort-by", type=str, default="vote_count.desc", help="Sort order for discover API")
-    parser.add_argument("--workers", type=int, default=8, help="Concurrent workers for detail fetching (default: 8)")
-    parser.add_argument("--update-existing", action="store_true", help="Refresh ratings for already existing movies")
-    parser.add_argument("--dry-run", action="store_true", help="Simulate fetch without writing to CSV")
-    parser.add_argument("--no-backup", action="store_true", help="Skip creating safety backup file")
+    parser.add_argument("--sort-by", type=str, default="vote_count.desc", help="TMDB discover sort order")
+    parser.add_argument("--workers", type=int, default=8, help="Concurrent detail worker threads (default: 8)")
+    parser.add_argument("--update-existing", action="store_true", help="Refresh ratings and popularity for existing movies")
+    parser.add_argument("--dry-run", action="store_true", help="Simulate sync without writing changes to CSV")
+    parser.add_argument("--no-backup", action="store_true", help="Skip creating a timestamped backup CSV")
+    parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
+    return parser
 
-    args = parser.parse_args()
+
+def main(argv: Optional[List[str]] = None) -> None:
+    """CLI entrypoint."""
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.WARNING,
+        format="%(levelname)s: %(message)s",
+    )
 
     try:
         update_dataset(
@@ -456,8 +461,11 @@ def main():
             dry_run=args.dry_run,
             no_backup=args.no_backup,
         )
-    except Exception as e:
-        print(f"\n❌ Error: {e}", file=sys.stderr)
+    except KeyboardInterrupt:
+        print("\nInterrupted by user. No partial dataset changes were committed.", file=sys.stderr)
+        sys.exit(130)
+    except Exception as exc:
+        print(f"\nError: {exc}", file=sys.stderr)
         sys.exit(1)
 
 
