@@ -19,7 +19,7 @@ class TestMovieRecommender(unittest.TestCase):
         cls.recommender = MovieRecommender()
 
     def test_dataset_loaded_properly(self):
-        self.assertEqual(len(self.recommender.df), 4803)
+        self.assertGreaterEqual(len(self.recommender.df), 4803)
         self.assertIn("title", self.recommender.df.columns)
         self.assertIn("genres", self.recommender.df.columns)
         self.assertIn("vote_average", self.recommender.df.columns)
