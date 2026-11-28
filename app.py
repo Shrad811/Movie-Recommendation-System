@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from src.memory_manager import MemoryManager
 from src.recommender import MovieRecommender
-from src.tmdb_client import get_movie_poster_url
+from src.poster_service import get_poster_url, is_api_key_configured
 
 st.set_page_config(
     page_title="CineMatch - Movie Recommendation System",
@@ -132,6 +132,22 @@ with st.sidebar:
     st.title("🎬 CineMatch")
     st.caption("AI-Powered Movie Recommendations")
 
+    # TMDB Posters Connection Status
+    if is_api_key_configured():
+        st.success("🟢 **TMDB Posters Connected**")
+    else:
+        with st.expander("ℹ️ Enable Live TMDB Posters"):
+            st.markdown(
+                "Real movie posters are fetched via the **TMDB API**.\n\n"
+                "**Setup Instructions:**\n"
+                "1. Get a free API key at [themoviedb.org](https://www.themoviedb.org/settings/api).\n"
+                "2. Add your key to `.env` or `.streamlit/secrets.toml`:\n"
+                "   ```bash\n"
+                "   TMDB_API_KEY=\"your_api_key_here\"\n"
+                "   ```\n"
+                "*Currently displaying clean dark-themed placeholder posters.*"
+            )
+
     watchlist_items = memory.get_watchlist()
     watched_items = memory.get_watched()
 
@@ -209,41 +225,43 @@ if st.session_state.current_nav == "🏠 Home":
         st.markdown("### ✨ Recommended For You")
         st.caption("Personalized picks dynamically inferred from your Watched movies (weight: 1.0) and Watchlist (weight: 0.6), boosted by your metadata taste profile.")
 
-        personalized_recs = recommender.get_personalized_home_recommendations(memory, top_n=12)
+        personalized_recs = recommender.get_personalized_home_recommendations(memory, top_n=15)
 
         if personalized_recs:
-            cols = st.columns(3)
-            for i, movie in enumerate(personalized_recs):
-                col = cols[i % 3]
-                with col:
-                    poster_url = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
-                    st.image(poster_url, width="stretch")
-                    status = memory.get_status(movie["id"])
-                    status_label = memory.get_status_display(movie["id"])
-                    status_color = "badge-status-watched" if status == "watched" else ("badge-status-watchlist" if status == "watchlist" else "badge-status-default")
+            num_cols = 5
+            for row_start in range(0, len(personalized_recs), num_cols):
+                row_items = personalized_recs[row_start : row_start + num_cols]
+                cols = st.columns(num_cols)
+                for j, movie in enumerate(row_items):
+                    with cols[j]:
+                        poster_url = get_poster_url(movie["id"], movie["title"])
+                        st.image(poster_url, use_container_width=True)
+                        status = memory.get_status(movie["id"])
+                        status_label = memory.get_status_display(movie["id"])
+                        status_color = "badge-status-watched" if status == "watched" else ("badge-status-watchlist" if status == "watchlist" else "badge-status-default")
 
-                    # Attribution reason badge
-                    st.markdown(f"<div class='badge-reason'>💡 {movie['reason']}</div>", unsafe_allow_html=True)
-                    st.markdown(f"**{movie['title']}** ({movie['release_year']}) <span class='{status_color}'>{status_label}</span>", unsafe_allow_html=True)
-                    st.caption(f"⭐ **{movie['vote_average']}/10** · Match: **{movie['match_percent']}%** · 🏷️ *{movie['genres']}*")
+                        # Attribution reason badge
+                        st.markdown(f"<div class='badge-reason'>💡 {movie['reason']}</div>", unsafe_allow_html=True)
+                        st.markdown(f"**{movie['title']}** ({movie['release_year']})")
+                        st.markdown(f"<span class='{status_color}'>{status_label}</span>", unsafe_allow_html=True)
+                        st.caption(f"⭐ **{movie['vote_average']}/10** · Match: **{movie['match_percent']}%**")
 
-                    # Quick actions row
-                    act_col1, act_col2, act_col3 = st.columns([1.4, 1.2, 1.2])
-                    with act_col1:
-                        if st.button("Details ➡️", key=f"rec_home_{movie['id']}_{i}", type="primary"):
+                        # Quick actions
+                        if st.button("Details ➡️", key=f"rec_home_{movie['id']}_{row_start + j}", type="primary", use_container_width=True):
                             select_movie(movie["id"], from_nav="🏠 Home")
                             st.rerun()
-                    with act_col2:
-                        if status != "watchlist":
-                            if st.button("📌 Save", key=f"rec_wl_{movie['id']}_{i}", help="Add to Watchlist"):
-                                memory.set_status(movie["id"], movie["title"], "watchlist", movie_data=movie)
-                                st.rerun()
-                    with act_col3:
-                        if status != "watched":
-                            if st.button("👁️ Seen", key=f"rec_wd_{movie['id']}_{i}", help="Mark as Watched"):
-                                memory.set_status(movie["id"], movie["title"], "watched", movie_data=movie)
-                                st.rerun()
-                    st.divider()
+
+                        act_c1, act_c2 = st.columns(2)
+                        with act_c1:
+                            if status != "watchlist":
+                                if st.button("📌", key=f"rec_wl_{movie['id']}_{row_start + j}", help="Add to Watchlist", use_container_width=True):
+                                    memory.set_status(movie["id"], movie["title"], "watchlist", movie_data=movie)
+                                    st.rerun()
+                        with act_c2:
+                            if status != "watched":
+                                if st.button("👁️", key=f"rec_wd_{movie['id']}_{row_start + j}", help="Mark as Watched", use_container_width=True):
+                                    memory.set_status(movie["id"], movie["title"], "watched", movie_data=movie)
+                                    st.rerun()
 
         # 3. "From Your Watchlist" Quick-Pick Shelf (when Watchlist >= 1)
         if watchlist_items:
@@ -251,22 +269,22 @@ if st.session_state.current_nav == "🏠 Home":
             st.caption("Quick picks saved to watch later. Resume or mark them as watched directly!")
 
             quick_picks = watchlist_items[:5]
-            wl_cols = st.columns(len(quick_picks))
+            wl_cols = st.columns(min(len(quick_picks), 5))
             for i, item in enumerate(quick_picks):
                 movie = recommender.get_movie_by_id(item["movie_id"])
                 if movie:
                     with wl_cols[i]:
-                        poster = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
-                        st.image(poster, width="stretch")
+                        poster = get_poster_url(movie["id"], movie["title"])
+                        st.image(poster, use_container_width=True)
                         st.markdown(f"**{movie['title']}** ({movie['release_year']})")
                         st.caption(f"⭐ {movie['vote_average']}/10")
                         c_b1, c_b2 = st.columns(2)
                         with c_b1:
-                            if st.button("View", key=f"wl_shelf_v_{movie['id']}_{i}"):
+                            if st.button("View", key=f"wl_shelf_v_{movie['id']}_{i}", use_container_width=True):
                                 select_movie(movie["id"], from_nav="🏠 Home")
                                 st.rerun()
                         with c_b2:
-                            if st.button("👁️", key=f"wl_shelf_w_{movie['id']}_{i}", help="Mark as Watched"):
+                            if st.button("👁️", key=f"wl_shelf_w_{movie['id']}_{i}", help="Mark as Watched", use_container_width=True):
                                 memory.set_status(movie["id"], movie["title"], "watched", movie_data=movie)
                                 st.rerun()
             st.divider()
@@ -277,30 +295,32 @@ if st.session_state.current_nav == "🏠 Home":
         st.subheader("🔥 Top-Rated Discovery (IMDb Weighted Formula)")
         st.caption("Filtered using IMDb's formula with 80th-percentile minimum vote threshold to highlight true crowd favorites.")
     with col_h2:
-        top_count = st.slider("Number of movies to show:", min_value=6, max_value=24, value=12, step=3)
+        top_count = st.slider("Number of movies to show:", min_value=5, max_value=25, value=15, step=5)
 
     top_movies = recommender.get_top_rated_movies(top_n=top_count)
 
-    # Render in 3 columns grid
-    cols = st.columns(3)
-    for i, movie in enumerate(top_movies):
-        col = cols[i % 3]
-        with col:
-            poster_url = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
-            st.image(poster_url, width="stretch")
-            status = memory.get_status(movie["id"])
-            status_label = memory.get_status_display(movie["id"])
+    # Render in 5-column grid
+    num_cols = 5
+    for row_start in range(0, len(top_movies), num_cols):
+        row_items = top_movies[row_start : row_start + num_cols]
+        cols = st.columns(num_cols)
+        for j, movie in enumerate(row_items):
+            with cols[j]:
+                poster_url = get_poster_url(movie["id"], movie["title"])
+                st.image(poster_url, use_container_width=True)
+                status = memory.get_status(movie["id"])
+                status_label = memory.get_status_display(movie["id"])
 
-            st.markdown(f"**{movie['title']}** ({movie['release_year']})")
-            st.markdown(f"⭐ **{movie['vote_average']}/10** · 🏷️ *{movie['genres']}*")
+                st.markdown(f"**{movie['title']}** ({movie['release_year']})")
+                st.markdown(f"⭐ **{movie['vote_average']}/10**")
+                st.caption(f"🏷️ *{movie['genres']}*")
 
-            status_color = "badge-status-watched" if status == "watched" else ("badge-status-watchlist" if status == "watchlist" else "badge-status-default")
-            st.markdown(f"<span class='{status_color}'>{status_label}</span>", unsafe_allow_html=True)
+                status_color = "badge-status-watched" if status == "watched" else ("badge-status-watchlist" if status == "watchlist" else "badge-status-default")
+                st.markdown(f"<span class='{status_color}'>{status_label}</span>", unsafe_allow_html=True)
 
-            if st.button("View Movie & Similar ➡️", key=f"home_view_{movie['id']}_{i}"):
-                select_movie(movie["id"], from_nav="🏠 Home")
-                st.rerun()
-            st.divider()
+                if st.button("View Movie ➡️", key=f"home_view_{movie['id']}_{row_start + j}", use_container_width=True):
+                    select_movie(movie["id"], from_nav="🏠 Home")
+                    st.rerun()
 
 
 # ==============================================================================
@@ -354,10 +374,10 @@ elif st.session_state.current_nav == "🔍 Search Results":
         # Render clean cards for all results up to 50
         for i, movie in enumerate(results):
             with st.container():
-                col_poster, col_info, col_action = st.columns([1, 4, 1.5])
+                col_poster, col_info = st.columns([1, 4])
                 with col_poster:
-                    poster = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
-                    st.image(poster, width="stretch")
+                    poster = get_poster_url(movie["id"], movie["title"])
+                    st.image(poster, use_container_width=True)
                 with col_info:
                     status = memory.get_status(movie["id"])
                     status_label = memory.get_status_display(movie["id"])
@@ -367,9 +387,6 @@ elif st.session_state.current_nav == "🔍 Search Results":
                     st.markdown(f"⭐ **{movie['vote_average']}/10** ({movie['vote_count']:,} votes) · 🎬 **Director:** {movie['director']} · 🏷️ *{movie['genres']}*")
                     overview_snip = movie.get("overview_snippet") or (movie.get("overview", "")[:180] + "...")
                     st.write(overview_snip)
-                with col_action:
-                    st.write("")
-                    st.write("")
                     if st.button("View Details ➡️", key=f"res_view_{movie['id']}_{i}", type="primary"):
                         select_movie(movie["id"], from_nav="🔍 Search Results")
                         st.rerun()
@@ -380,7 +397,7 @@ elif st.session_state.current_nav == "🔍 Search Results":
 # VIEW 4: DEDICATED MOVIE DETAIL PAGE & THREE-STATE TRACKING
 # ==============================================================================
 elif st.session_state.current_nav == "🎬 Movie Details" and st.session_state.selected_movie_id is not None:
-    target, recommendations = recommender.get_recommendations(st.session_state.selected_movie_id, top_n=9)
+    target, recommendations = recommender.get_recommendations(st.session_state.selected_movie_id, top_n=10)
 
     if not target:
         st.error("Movie not found.")
@@ -407,10 +424,10 @@ elif st.session_state.current_nav == "🎬 Movie Details" and st.session_state.s
         st.divider()
 
         # Movie Detail Layout
-        col_poster, col_info = st.columns([1, 2])
+        col_poster, col_info = st.columns([1, 2.5])
         with col_poster:
-            poster = get_movie_poster_url(target["id"], target["title"], target["release_year"])
-            st.image(poster, width="stretch")
+            poster = get_poster_url(target["id"], target["title"])
+            st.image(poster, use_container_width=True)
 
         with col_info:
             st.markdown(f"## {target['title']} ({target['release_year']})")
@@ -456,24 +473,26 @@ elif st.session_state.current_nav == "🎬 Movie Details" and st.session_state.s
         st.markdown(f"### 🎯 Content-Based Recommendations for *'{target['title']}'*")
         st.caption("Computed in real-time using TF-IDF feature extraction on genres, keywords, tagline, cast, and director.")
 
-        rec_cols = st.columns(3)
-        for i, rec in enumerate(recommendations):
-            r_col = rec_cols[i % 3]
-            with r_col:
-                r_poster = get_movie_poster_url(rec["id"], rec["title"], rec["release_year"])
-                st.image(r_poster, width="stretch")
-                st.markdown(f"**{rec['title']}** ({rec['release_year']})")
-                st.markdown(f"🔥 **{rec['match_percent']}% Match** · ⭐ {rec['vote_average']}/10")
-                st.caption(f"🏷️ {rec['genres']}")
+        rec_num_cols = 5
+        for row_start in range(0, len(recommendations), rec_num_cols):
+            rec_row = recommendations[row_start : row_start + rec_num_cols]
+            rec_cols = st.columns(rec_num_cols)
+            for j, rec in enumerate(rec_row):
+                with rec_cols[j]:
+                    r_poster = get_poster_url(rec["id"], rec["title"])
+                    st.image(r_poster, use_container_width=True)
+                    st.markdown(f"**{rec['title']}** ({rec['release_year']})")
+                    st.markdown(f"🔥 **{rec['match_percent']}% Match**")
+                    st.caption(f"⭐ {rec['vote_average']}/10 · 🏷️ {rec['genres']}")
 
-                r_status = memory.get_status(rec["id"])
-                r_label = memory.get_status_display(rec["id"])
-                r_color = "badge-status-watched" if r_status == "watched" else ("badge-status-watchlist" if r_status == "watchlist" else "badge-status-default")
-                st.markdown(f"<span class='{r_color}'>{r_label}</span>", unsafe_allow_html=True)
+                    r_status = memory.get_status(rec["id"])
+                    r_label = memory.get_status_display(rec["id"])
+                    r_color = "badge-status-watched" if r_status == "watched" else ("badge-status-watchlist" if r_status == "watchlist" else "badge-status-default")
+                    st.markdown(f"<span class='{r_color}'>{r_label}</span>", unsafe_allow_html=True)
 
-                if st.button("View Movie ➡️", key=f"rec_nav_{rec['id']}_{i}"):
-                    select_movie(rec["id"], from_nav="🎬 Movie Details")
-                    st.rerun()
+                    if st.button("View Movie ➡️", key=f"rec_nav_{rec['id']}_{row_start + j}", use_container_width=True):
+                        select_movie(rec["id"], from_nav="🎬 Movie Details")
+                        st.rerun()
 
 
 # ==============================================================================
@@ -488,25 +507,27 @@ elif st.session_state.current_nav.startswith("📌 Watchlist"):
         st.info("Your Watchlist is empty. Browse movies from the Home page or Search and click 'Add to Watchlist'!")
     else:
         st.write(f"You have **{len(watchlist)}** movie(s) saved:")
-        cols = st.columns(3)
-        for i, item in enumerate(watchlist):
-            movie = recommender.get_movie_by_id(item["movie_id"])
-            col = cols[i % 3]
-            with col:
-                if movie:
-                    poster = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
-                    st.image(poster, width="stretch")
-                    st.markdown(f"**{movie['title']}** ({movie['release_year']})")
-                    st.caption(f"⭐ {movie['vote_average']}/10 · {movie['genres']}")
-                    col_b1, col_b2 = st.columns(2)
-                    with col_b1:
-                        if st.button("Open Details", key=f"wl_open_{movie['id']}_{i}"):
-                            select_movie(movie["id"], from_nav="📌 Watchlist")
-                            st.rerun()
-                    with col_b2:
-                        if st.button("Remove ❌", key=f"wl_remove_{movie['id']}_{i}"):
-                            memory.set_status(movie["id"], movie["title"], "default", movie_data=movie)
-                            st.rerun()
+        num_cols = 5
+        for row_start in range(0, len(watchlist), num_cols):
+            row_items = watchlist[row_start : row_start + num_cols]
+            cols = st.columns(num_cols)
+            for j, item in enumerate(row_items):
+                movie = recommender.get_movie_by_id(item["movie_id"])
+                with cols[j]:
+                    if movie:
+                        poster = get_poster_url(movie["id"], movie["title"])
+                        st.image(poster, use_container_width=True)
+                        st.markdown(f"**{movie['title']}** ({movie['release_year']})")
+                        st.caption(f"⭐ {movie['vote_average']}/10")
+                        col_b1, col_b2 = st.columns(2)
+                        with col_b1:
+                            if st.button("Open", key=f"wl_open_{movie['id']}_{row_start + j}", use_container_width=True):
+                                select_movie(movie["id"], from_nav="📌 Watchlist")
+                                st.rerun()
+                        with col_b2:
+                            if st.button("❌", key=f"wl_remove_{movie['id']}_{row_start + j}", help="Remove from Watchlist", use_container_width=True):
+                                memory.set_status(movie["id"], movie["title"], "default", movie_data=movie)
+                                st.rerun()
 
 
 # ==============================================================================
@@ -521,19 +542,21 @@ elif st.session_state.current_nav.startswith("👁️ Watched"):
         st.info("No watched movies logged yet. Mark movies as Watched to see them here and build your recommendation profile!")
     else:
         st.write(f"You have watched **{len(watched)}** movie(s):")
-        cols = st.columns(3)
-        for i, item in enumerate(watched):
-            movie = recommender.get_movie_by_id(item["movie_id"])
-            col = cols[i % 3]
-            with col:
-                if movie:
-                    poster = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
-                    st.image(poster, width="stretch")
-                    st.markdown(f"**{movie['title']}** ({movie['release_year']})")
-                    st.caption(f"⭐ {movie['vote_average']}/10 · Marked: {item['updated_at'][:10]}")
-                    if st.button("View Movie", key=f"watched_open_{movie['id']}_{i}"):
-                        select_movie(movie["id"], from_nav="👁️ Watched")
-                        st.rerun()
+        num_cols = 5
+        for row_start in range(0, len(watched), num_cols):
+            row_items = watched[row_start : row_start + num_cols]
+            cols = st.columns(num_cols)
+            for j, item in enumerate(row_items):
+                movie = recommender.get_movie_by_id(item["movie_id"])
+                with cols[j]:
+                    if movie:
+                        poster = get_poster_url(movie["id"], movie["title"])
+                        st.image(poster, use_container_width=True)
+                        st.markdown(f"**{movie['title']}** ({movie['release_year']})")
+                        st.caption(f"⭐ {movie['vote_average']}/10 · Seen: {item['updated_at'][:10]}")
+                        if st.button("View Movie", key=f"watched_open_{movie['id']}_{row_start + j}", use_container_width=True):
+                            select_movie(movie["id"], from_nav="👁️ Watched")
+                            st.rerun()
 
 
 # ==============================================================================

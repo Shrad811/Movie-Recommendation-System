@@ -1,24 +1,32 @@
 {
   "user_profile": {
     "favorite_genres": {
-      "Action": 8,
-      "Science": 6,
-      "Fiction": 6,
-      "Adventure": 8,
+      "Action": 13,
+      "Science": 11,
+      "Fiction": 11,
+      "Adventure": 13,
       "Comedy": 2
     },
     "favorite_directors": {
       "Jon Favreau": 2,
       "Joss Whedon": 4,
-      "Tim Miller": 2
+      "Tim Miller": 2,
+      "Anthony Russo": 3,
+      "Peyton Reed": 2
     },
     "favorite_actors": {
-      "Robert": 6,
+      "Robert": 7,
       "Downey": 6,
       "Jr.": 6,
       "Ryan": 2,
       "Reynolds": 2,
-      "Morena": 2
+      "Morena": 2,
+      "Chris": 3,
+      "Evans": 3,
+      "Samuel": 2,
+      "Paul": 2,
+      "Rudd": 2,
+      "Michael": 2
     }
   },
   "movie_states": {
@@ -46,6 +54,21 @@
       "title": "The Avengers",
       "status": "watched",
       "updated_at": "2026-11-28T13:02:51.635710+00:00"
+    },
+    "271110": {
+      "title": "Captain America: Civil War",
+      "status": "watchlist",
+      "updated_at": "2026-11-28T13:23:59.685352+00:00"
+    },
+    "100402": {
+      "title": "Captain America: The Winter Soldier",
+      "status": "watched",
+      "updated_at": "2026-11-28T13:24:13.753504+00:00"
+    },
+    "102899": {
+      "title": "Ant-Man",
+      "status": "watched",
+      "updated_at": "2026-11-28T13:24:25.982109+00:00"
     }
   },
   "interaction_history": [
@@ -140,6 +163,54 @@
       "movie_id": 24428,
       "query": "The Avengers",
       "timestamp": "2026-11-28T13:02:51.635710+00:00",
+      "status": "watched",
+      "previous_status": "default"
+    },
+    {
+      "action": "search",
+      "movie_id": null,
+      "query": "Captain America",
+      "timestamp": "2026-11-28T13:23:53.040638+00:00"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 271110,
+      "query": "Captain America: Civil War",
+      "timestamp": "2026-11-28T13:23:57.513884+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 271110,
+      "query": "Captain America: Civil War",
+      "timestamp": "2026-11-28T13:23:59.685352+00:00",
+      "status": "watchlist",
+      "previous_status": "default"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 100402,
+      "query": "Captain America: The Winter Soldier",
+      "timestamp": "2026-11-28T13:24:09.700411+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 100402,
+      "query": "Captain America: The Winter Soldier",
+      "timestamp": "2026-11-28T13:24:13.753504+00:00",
+      "status": "watched",
+      "previous_status": "default"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 102899,
+      "query": "Ant-Man",
+      "timestamp": "2026-11-28T13:24:24.661701+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 102899,
+      "query": "Ant-Man",
+      "timestamp": "2026-11-28T13:24:25.982109+00:00",
       "status": "watched",
       "previous_status": "default"
     }

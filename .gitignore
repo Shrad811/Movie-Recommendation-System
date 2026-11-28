@@ -14,7 +14,12 @@ venv/
 env/
 
 # Streamlit
-.streamlit/
+.streamlit/*
+!.streamlit/secrets.toml.example
+
+# Environment & Poster Cache
+.env
+poster_cache.json
 
 # OS specific files
 .DS_Store
