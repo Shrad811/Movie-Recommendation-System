@@ -8,15 +8,19 @@ The system preserves the machine learning pipeline from the notebook (NLP Conten
 
 ## 🚀 Key Features
 
-### 1. 🏠 Home Page System (Top-Rated Discovery)
-- **IMDb Weighted Rating Formula**: Computes a balanced quality score so obscure titles with few ratings don't skew discovery:
-  $$W = \left(\frac{v}{v+m}\right) R + \left(\frac{m}{v+m}\right) C$$
-  - $v$: movie's `vote_count`
-  - $m$: minimum vote threshold set at the **80th percentile** of all movie vote counts
-  - $R$: movie's `vote_average`
-  - $C$: mean vote average across the entire catalog
-- Displays the top-rated classics with title, release year, genres, rating, and user status badge.
-- Instant navigation to movie details or fuzzy title search.
+### 1. 🏠 Multi-Section Dynamic Home Page
+- **Personalized "Recommended For You" Shelf**:
+  - Dynamically infers taste from user's **Watched** list (`weight = 1.0`) and **Watchlist** (`weight = 0.6`).
+  - Computes weighted average cosine similarity across all seed movies.
+  - Applies a metadata affinity boost from `user_profile` (`0.75 * similarity + 0.15 * profile_affinity + 0.10 * normalized_rating`).
+  - Automatically excludes already watched and saved movies.
+  - **Reason Badges**: Generates clear attribution reasons (e.g., *"Because you watched Inception"* or *"Similar to Interstellar on your Watchlist"*).
+  - **Quick Action Controls**: Directly mark movies as *Watched* or *Add to Watchlist* on the Home Page, triggering real-time recalculation of recommendations.
+- **"From Your Watchlist" Shelf**: Quick-pick row of up to 5 saved movies to easily resume or mark seen.
+- **Cold-Start Handling**: Friendly banner prompting users to search or mark films if neither list has items yet.
+- **"Top-Rated Discovery" (IMDb Weighted Formula)**:
+  - All-time crowd favorites computed using IMDb's formula with the 80th-percentile minimum vote threshold:
+    $$W = \left(\frac{v}{v+m}\right) R + \left(\frac{m}{v+m}\right) C$$
 
 ### 2. 🎬 Movie Detail Page & 3-State Tracking
 - **Rich Metadata**: Title, release year, director, cast, overview, tagline, runtime, and rating.

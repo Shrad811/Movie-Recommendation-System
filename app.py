@@ -69,6 +69,18 @@ st.markdown("""
         font-weight: 600;
         font-size: 0.85rem;
     }
+    .badge-reason {
+        background-color: rgba(59, 130, 246, 0.15);
+        color: #93c5fd;
+        border: 1px solid rgba(59, 130, 246, 0.4);
+        padding: 4px 8px;
+        border-radius: 6px;
+        font-size: 0.78rem;
+        font-weight: 500;
+        display: inline-block;
+        margin-top: 4px;
+        margin-bottom: 6px;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -166,7 +178,7 @@ with st.sidebar:
 
 
 # ==============================================================================
-# VIEW 1: HOME PAGE (Top-Rated Discovery)
+# VIEW 1: HOME PAGE (Multi-Section: Personalized + Watchlist Shelf + Top-Rated)
 # ==============================================================================
 if st.session_state.current_nav == "🏠 Home":
     st.markdown("<div class='main-title'>🎬 Welcome to CineMatch</div>", unsafe_allow_html=True)
@@ -185,6 +197,81 @@ if st.session_state.current_nav == "🏠 Home":
 
     st.divider()
 
+    # 1. Cold-Start Check vs Personalized Shelf
+    watched_items = memory.get_watched()
+    watchlist_items = memory.get_watchlist()
+    total_interacted = len(watched_items) + len(watchlist_items)
+
+    if total_interacted == 0:
+        st.info("💡 **Unlock Personalized Recommendations:** You haven't added any movies to your **Watched 👁️** or **Watchlist 📌** yet. Mark films or search titles to teach CineMatch your taste profile!")
+    else:
+        # 2. "Recommended For You" Shelf
+        st.markdown("### ✨ Recommended For You")
+        st.caption("Personalized picks dynamically inferred from your Watched movies (weight: 1.0) and Watchlist (weight: 0.6), boosted by your metadata taste profile.")
+
+        personalized_recs = recommender.get_personalized_home_recommendations(memory, top_n=12)
+
+        if personalized_recs:
+            cols = st.columns(3)
+            for i, movie in enumerate(personalized_recs):
+                col = cols[i % 3]
+                with col:
+                    poster_url = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
+                    st.image(poster_url, width="stretch")
+                    status = memory.get_status(movie["id"])
+                    status_label = memory.get_status_display(movie["id"])
+                    status_color = "badge-status-watched" if status == "watched" else ("badge-status-watchlist" if status == "watchlist" else "badge-status-default")
+
+                    # Attribution reason badge
+                    st.markdown(f"<div class='badge-reason'>💡 {movie['reason']}</div>", unsafe_allow_html=True)
+                    st.markdown(f"**{movie['title']}** ({movie['release_year']}) <span class='{status_color}'>{status_label}</span>", unsafe_allow_html=True)
+                    st.caption(f"⭐ **{movie['vote_average']}/10** · Match: **{movie['match_percent']}%** · 🏷️ *{movie['genres']}*")
+
+                    # Quick actions row
+                    act_col1, act_col2, act_col3 = st.columns([1.4, 1.2, 1.2])
+                    with act_col1:
+                        if st.button("Details ➡️", key=f"rec_home_{movie['id']}_{i}", type="primary"):
+                            select_movie(movie["id"], from_nav="🏠 Home")
+                            st.rerun()
+                    with act_col2:
+                        if status != "watchlist":
+                            if st.button("📌 Save", key=f"rec_wl_{movie['id']}_{i}", help="Add to Watchlist"):
+                                memory.set_status(movie["id"], movie["title"], "watchlist", movie_data=movie)
+                                st.rerun()
+                    with act_col3:
+                        if status != "watched":
+                            if st.button("👁️ Seen", key=f"rec_wd_{movie['id']}_{i}", help="Mark as Watched"):
+                                memory.set_status(movie["id"], movie["title"], "watched", movie_data=movie)
+                                st.rerun()
+                    st.divider()
+
+        # 3. "From Your Watchlist" Quick-Pick Shelf (when Watchlist >= 1)
+        if watchlist_items:
+            st.markdown("### 📌 From Your Watchlist")
+            st.caption("Quick picks saved to watch later. Resume or mark them as watched directly!")
+
+            quick_picks = watchlist_items[:5]
+            wl_cols = st.columns(len(quick_picks))
+            for i, item in enumerate(quick_picks):
+                movie = recommender.get_movie_by_id(item["movie_id"])
+                if movie:
+                    with wl_cols[i]:
+                        poster = get_movie_poster_url(movie["id"], movie["title"], movie["release_year"])
+                        st.image(poster, width="stretch")
+                        st.markdown(f"**{movie['title']}** ({movie['release_year']})")
+                        st.caption(f"⭐ {movie['vote_average']}/10")
+                        c_b1, c_b2 = st.columns(2)
+                        with c_b1:
+                            if st.button("View", key=f"wl_shelf_v_{movie['id']}_{i}"):
+                                select_movie(movie["id"], from_nav="🏠 Home")
+                                st.rerun()
+                        with c_b2:
+                            if st.button("👁️", key=f"wl_shelf_w_{movie['id']}_{i}", help="Mark as Watched"):
+                                memory.set_status(movie["id"], movie["title"], "watched", movie_data=movie)
+                                st.rerun()
+            st.divider()
+
+    # 4. "Top Rated Classics & Popular" Shelf
     col_h1, col_h2 = st.columns([3, 1])
     with col_h1:
         st.subheader("🔥 Top-Rated Discovery (IMDb Weighted Formula)")

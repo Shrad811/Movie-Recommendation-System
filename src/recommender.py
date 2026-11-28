@@ -255,8 +255,150 @@ class MovieRecommender:
         return None
 
     # ==========================================
-    # 3. Content-Based Recommendations
+    # 3. Content-Based & Personalized Recommendations
     # ==========================================
+    def get_personalized_home_recommendations(
+        self,
+        memory_manager,
+        top_n: int = 15,
+    ) -> List[Dict[str, Any]]:
+        """Compute personalized home page recommendations from Watched & Watchlist history.
+        
+        Formula:
+            final_score = 0.75 * weighted_sim + 0.15 * norm_profile_affinity + 0.10 * norm_rating
+        """
+        watched_items = memory_manager.get_watched()
+        watchlist_items = memory_manager.get_watchlist()
+
+        if not watched_items and not watchlist_items:
+            return []
+
+        seeds: List[Dict[str, Any]] = []
+        excluded_indices: set = set()
+
+        for item in watched_items:
+            movie = self.get_movie_by_id(item["movie_id"])
+            if movie:
+                idx = movie["index"]
+                seeds.append({
+                    "index": idx,
+                    "id": movie["id"],
+                    "title": movie["title"],
+                    "weight": 1.0,
+                    "source": "watched",
+                })
+                excluded_indices.add(idx)
+
+        for item in watchlist_items:
+            movie = self.get_movie_by_id(item["movie_id"])
+            if movie:
+                idx = movie["index"]
+                if idx not in excluded_indices:
+                    seeds.append({
+                        "index": idx,
+                        "id": movie["id"],
+                        "title": movie["title"],
+                        "weight": 0.6,
+                        "source": "watchlist",
+                    })
+                    excluded_indices.add(idx)
+
+        if not seeds:
+            return []
+
+        total_seed_weight = sum(s["weight"] for s in seeds)
+        num_movies = len(self.df)
+
+        # 1. Vector Similarity Aggregation
+        weighted_sim = np.zeros(num_movies, dtype=float)
+        for s in seeds:
+            weighted_sim += s["weight"] * self.similarity[s["index"]]
+        weighted_sim /= total_seed_weight
+
+        # 2. Profile Affinity Boost
+        profile = memory_manager.get_user_profile()
+        fav_genres = profile.get("favorite_genres", {})
+        fav_directors = profile.get("favorite_directors", {})
+        fav_actors = profile.get("favorite_actors", {})
+
+        profile_scores = np.zeros(num_movies, dtype=float)
+        has_profile_data = bool(fav_genres or fav_directors or fav_actors)
+
+        if has_profile_data:
+            for i in range(num_movies):
+                if i in excluded_indices:
+                    continue
+                g_str = str(self.df.at[i, "genres"])
+                d_str = str(self.df.at[i, "director"]).strip()
+                c_str = str(self.df.at[i, "cast"]).strip()
+
+                score = 0.0
+                if fav_genres:
+                    score += sum(fav_genres.get(g, 0) for g in g_str.split())
+                if fav_directors and d_str:
+                    score += fav_directors.get(d_str, 0) * 2.0
+                if fav_actors and c_str:
+                    score += sum(fav_actors.get(a, 0) for a in c_str.split()[:3]) * 1.5
+
+                profile_scores[i] = score
+
+            max_profile = profile_scores.max()
+            if max_profile > 0:
+                profile_scores /= max_profile
+
+        # 3. Normalized rating (0.0 to 1.0)
+        norm_ratings = self.df["vote_average"].to_numpy(dtype=float) / 10.0
+
+        # 4. Final blended scoring
+        final_scores = (
+            0.75 * weighted_sim +
+            0.15 * profile_scores +
+            0.10 * norm_ratings
+        )
+
+        for idx in excluded_indices:
+            final_scores[idx] = -1.0
+
+        sorted_indices = np.argsort(final_scores)[::-1]
+
+        recommendations = []
+        for idx in sorted_indices:
+            if final_scores[idx] <= 0:
+                break
+            if idx in excluded_indices:
+                continue
+
+            # Identify highest individual similarity seed for attribution reason
+            best_seed = None
+            best_individual_sim = -1.0
+            for s in seeds:
+                sim_val = self.similarity[s["index"], idx]
+                if sim_val > best_individual_sim:
+                    best_individual_sim = sim_val
+                    best_seed = s
+
+            if best_seed:
+                if best_seed["source"] == "watched":
+                    reason = f"Because you watched {best_seed['title']}"
+                else:
+                    reason = f"Similar to {best_seed['title']} on your Watchlist"
+                attributed_movie = best_seed["title"]
+            else:
+                reason = "Based on your taste profile"
+                attributed_movie = ""
+
+            rec_dict = self._row_to_dict(self.df.iloc[idx])
+            rec_dict["personalized_score"] = round(float(final_scores[idx]), 4)
+            rec_dict["match_percent"] = round(float(weighted_sim[idx]) * 100, 1)
+            rec_dict["reason"] = reason
+            rec_dict["attributed_movie"] = attributed_movie
+
+            recommendations.append(rec_dict)
+            if len(recommendations) >= top_n:
+                break
+
+        return recommendations
+
     def get_recommendations(
         self,
         movie_title_or_id: Any,

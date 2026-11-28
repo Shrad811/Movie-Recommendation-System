@@ -41,6 +41,14 @@ class MovieAppCLI:
             elif lower_choice.startswith("search ") or lower_choice == "search":
                 query = choice[7:].strip() if lower_choice.startswith("search ") else input("Enter search query: ").strip()
                 self._handle_search(query)
+            elif choice.startswith("p") and choice[1:].isdigit():
+                # Select movie from personalized list
+                p_idx = int(choice[1:])
+                personalized = self.recommender.get_personalized_home_recommendations(self.memory, top_n=5)
+                if 1 <= p_idx <= len(personalized):
+                    self._render_movie_detail_page(personalized[p_idx - 1]["id"])
+                else:
+                    print("❌ Invalid personalized recommendation number.")
             elif choice.isdigit():
                 # Select movie from top-rated list
                 idx = int(choice)
@@ -67,6 +75,18 @@ class MovieAppCLI:
         print("                    🎬 MOVIE RECOMMENDATION SYSTEM")
         print("=" * 80)
         print(f"📌 My Watchlist: {watchlist_count} saved | 👁️  Watched: {watched_count} movies")
+
+        # Personalized Shelf
+        personalized = self.recommender.get_personalized_home_recommendations(self.memory, top_n=5)
+        if personalized:
+            print("-" * 80)
+            print("✨ RECOMMENDED FOR YOU (Inferred from your Watched & Watchlist):")
+            print(f"{'Cmd':<5} {'Title':<30} {'Year':<6} {'Rating':<8} {'Reason'}")
+            print("-" * 80)
+            for i, p in enumerate(personalized, 1):
+                p_title = p["title"][:28] + ".." if len(p["title"]) > 30 else p["title"]
+                print(f"p{i:<4} {p_title:<30} {p['release_year']:<6} {p['vote_average']:<8} 💡 {p['reason']}")
+
         print("-" * 80)
         print("🔥 TOP RATED DISCOVERY (IMDb Weighted Formula):")
         print(f"{'#':<4} {'Title':<34} {'Year':<6} {'Rating':<8} {'Status':<16} {'Genres'}")

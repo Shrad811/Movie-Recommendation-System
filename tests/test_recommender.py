@@ -6,6 +6,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import tempfile
+from src.memory_manager import MemoryManager
 from src.recommender import MovieRecommender
 
 
@@ -108,6 +110,69 @@ class TestMovieRecommender(unittest.TestCase):
         first = results[0]
         for field in ["id", "title", "release_date", "release_year", "genres", "director", "vote_average", "overview", "overview_snippet"]:
             self.assertIn(field, first)
+
+    # ==============================================================
+    # Personalized Home Page Recommendations Tests
+    # ==============================================================
+    def test_personalized_home_recommendations_cold_start(self):
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".json") as tmp:
+            tmp_path = tmp.name
+        try:
+            empty_mem = MemoryManager(memory_file=tmp_path)
+            recs = self.recommender.get_personalized_home_recommendations(empty_mem, top_n=15)
+            self.assertEqual(recs, [])
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+    def test_personalized_home_recommendations_with_watched_seed(self):
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".json") as tmp:
+            tmp_path = tmp.name
+        try:
+            mem = MemoryManager(memory_file=tmp_path)
+            # Find Iron Man
+            iron_man = self.recommender.get_movie_by_title("Iron Man")
+            self.assertIsNotNone(iron_man)
+            mem.set_status(iron_man["id"], "Iron Man", "watched", movie_data=iron_man)
+
+            recs = self.recommender.get_personalized_home_recommendations(mem, top_n=10)
+            self.assertEqual(len(recs), 10)
+
+            # Seed movie must NOT be in recommendations
+            rec_ids = [r["id"] for r in recs]
+            self.assertNotIn(iron_man["id"], rec_ids)
+
+            # Attribution reason must reference watched Iron Man
+            first_rec = recs[0]
+            self.assertTrue(first_rec["reason"].startswith("Because you watched"))
+            self.assertIn("Iron Man", first_rec["reason"])
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+
+    def test_personalized_home_recommendations_with_watchlist_seed(self):
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".json") as tmp:
+            tmp_path = tmp.name
+        try:
+            mem = MemoryManager(memory_file=tmp_path)
+            # Find Avatar
+            avatar = self.recommender.get_movie_by_title("Avatar")
+            self.assertIsNotNone(avatar)
+            mem.set_status(avatar["id"], "Avatar", "watchlist", movie_data=avatar)
+
+            recs = self.recommender.get_personalized_home_recommendations(mem, top_n=10)
+            self.assertGreater(len(recs), 0)
+
+            # Seed movie must NOT be in recommendations
+            rec_ids = [r["id"] for r in recs]
+            self.assertNotIn(avatar["id"], rec_ids)
+
+            # Attribution reason must mention watchlist
+            first_rec = recs[0]
+            self.assertTrue("on your Watchlist" in first_rec["reason"])
+        finally:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
 
 
 if __name__ == "__main__":
