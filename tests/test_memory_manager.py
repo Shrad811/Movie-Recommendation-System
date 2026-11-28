@@ -1,0 +1,88 @@
+"""Unit tests for MemoryManager."""
+
+import os
+import tempfile
+import unittest
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.memory_manager import MemoryManager
+
+
+class TestMemoryManager(unittest.TestCase):
+    def setUp(self):
+        self.temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+        self.temp_file.close()
+        self.memory = MemoryManager(memory_file=self.temp_file.name)
+
+    def tearDown(self):
+        if os.path.exists(self.temp_file.name):
+            os.remove(self.temp_file.name)
+
+    def test_default_status(self):
+        status = self.memory.get_status(19995)
+        self.assertEqual(status, "default")
+        display = self.memory.get_status_display(19995)
+        self.assertEqual(display, "Default")
+
+    def test_set_status_transitions(self):
+        # Watchlist
+        self.memory.set_status(19995, "Avatar", "watchlist")
+        self.assertEqual(self.memory.get_status(19995), "watchlist")
+        self.assertEqual(self.memory.get_status_display(19995), "On Watchlist")
+        self.assertEqual(len(self.memory.get_watchlist()), 1)
+        self.assertEqual(len(self.memory.get_watched()), 0)
+
+        # Watched
+        self.memory.set_status(19995, "Avatar", "watched")
+        self.assertEqual(self.memory.get_status(19995), "watched")
+        self.assertEqual(self.memory.get_status_display(19995), "Watched")
+        self.assertEqual(len(self.memory.get_watchlist()), 0)
+        self.assertEqual(len(self.memory.get_watched()), 1)
+
+        # Reset to Default
+        self.memory.set_status(19995, "Avatar", "default")
+        self.assertEqual(self.memory.get_status(19995), "default")
+        self.assertEqual(len(self.memory.get_watchlist()), 0)
+        self.assertEqual(len(self.memory.get_watched()), 0)
+
+    def test_invalid_status_raises_error(self):
+        with self.assertRaises(ValueError):
+            self.memory.set_status(19995, "Avatar", "invalid_status")
+
+    def test_persistence_across_instances(self):
+        self.memory.set_status(285, "Pirates", "watchlist")
+        # Create new manager pointing to same file
+        reloaded = MemoryManager(memory_file=self.temp_file.name)
+        self.assertEqual(reloaded.get_status(285), "watchlist")
+        self.assertEqual(len(reloaded.get_watchlist()), 1)
+
+    def test_profile_affinity_updates(self):
+        sample_movie = {
+            "genres": "Action Adventure Fantasy Science Fiction",
+            "director": "James Cameron",
+            "cast": "Sam Worthington Zoe Saldana Sigourney Weaver",
+        }
+        self.memory.set_status(19995, "Avatar", "watched", movie_data=sample_movie)
+        profile = self.memory.get_user_profile()
+
+        # Check genre affinity
+        self.assertIn("Action", profile["favorite_genres"])
+        self.assertGreater(profile["favorite_genres"]["Action"], 0)
+
+        # Check director affinity
+        self.assertIn("James Cameron", profile["favorite_directors"])
+        self.assertEqual(profile["favorite_directors"]["James Cameron"], 2)
+
+    def test_interaction_history_logging(self):
+        self.memory.log_interaction("search", query="Inception")
+        self.memory.log_interaction("view_page", movie_id=27205, query="Inception")
+        history = self.memory.data["interaction_history"]
+        self.assertEqual(len(history), 2)
+        self.assertEqual(history[0]["action"], "search")
+        self.assertEqual(history[1]["action"], "view_page")
+
+
+if __name__ == "__main__":
+    unittest.main()

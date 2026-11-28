@@ -1,0 +1,114 @@
+"""Unit tests for MovieRecommender engine verifying notebook parity."""
+
+import os
+import unittest
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.recommender import MovieRecommender
+
+
+class TestMovieRecommender(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Initialize recommender (uses cached similarity matrix if built)
+        cls.recommender = MovieRecommender()
+
+    def test_dataset_loaded_properly(self):
+        self.assertEqual(len(self.recommender.df), 4803)
+        self.assertIn("title", self.recommender.df.columns)
+        self.assertIn("genres", self.recommender.df.columns)
+        self.assertIn("vote_average", self.recommender.df.columns)
+
+    def test_imdb_top_rated_movies(self):
+        top_movies = self.recommender.get_top_rated_movies(top_n=10, percentile=0.80)
+        self.assertEqual(len(top_movies), 10)
+
+        # Ensure sorted descending by weighted score
+        scores = [m["weighted_score"] for m in top_movies]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+        # Check essential metadata keys present
+        first = top_movies[0]
+        for key in ["id", "title", "release_year", "genres", "vote_average", "weighted_score"]:
+            self.assertIn(key, first)
+
+    def test_difflib_matching(self):
+        # Case insensitive exact match
+        matches = self.recommender.find_close_matches("iron man")
+        self.assertIn("Iron Man", matches)
+
+        # Substring / partial match
+        spider_matches = self.recommender.find_close_matches("Spider-Man 3")
+        self.assertIn("Spider-Man 3", spider_matches)
+
+    def test_recommendations_parity_iron_man(self):
+        # Test recommendation query for 'Iron Man' (Notebook Cell 31)
+        target, recs = self.recommender.get_recommendations("Iron Man", top_n=10)
+        self.assertIsNotNone(target)
+        self.assertEqual(target["title"], "Iron Man")
+        self.assertEqual(len(recs), 10)
+
+        rec_titles = [r["title"] for r in recs]
+        # In notebook cell 31, top recommendations include Iron Man 2, Iron Man 3, Avengers
+        self.assertTrue(
+            "Iron Man 2" in rec_titles or "Iron Man 3" in rec_titles or "The Avengers" in rec_titles
+        )
+
+    def test_recommendations_parity_spider_man(self):
+        # Test recommendation query for 'Spider-Man 3' (Notebook Cell 28/29)
+        target, recs = self.recommender.get_recommendations("Spider-Man 3", top_n=5)
+        self.assertIsNotNone(target)
+        self.assertEqual(target["title"], "Spider-Man 3")
+
+        rec_titles = [r["title"] for r in recs]
+        self.assertTrue("Spider-Man 2" in rec_titles or "Spider-Man" in rec_titles)
+
+    def test_edge_case_unknown_movie(self):
+        target, recs = self.recommender.get_recommendations("ZzZzQqwWkK123456789NonExistent", top_n=5)
+        self.assertIsNone(target)
+        self.assertEqual(len(recs), 0)
+
+    # ==========================================
+    # Multi-Match Search (search_movies) Tests
+    # ==========================================
+    def test_search_movies_limit_cap(self):
+        # Searching a common keyword should return up to the limit (15)
+        results = self.recommender.search_movies("man", limit=15)
+        self.assertEqual(len(results), 15)
+        # Default limit should also be 15
+        default_results = self.recommender.search_movies("man")
+        self.assertEqual(len(default_results), 15)
+
+    def test_search_movies_priority_ranking(self):
+        # Exact match 'Avatar' must be the first result
+        results = self.recommender.search_movies("Avatar", limit=10)
+        self.assertGreater(len(results), 0)
+        self.assertEqual(results[0]["title"], "Avatar")
+
+        # Prefix / popular match 'The Dark Knight'
+        bat_results = self.recommender.search_movies("Dark Knight", limit=10)
+        titles = [r["title"] for r in bat_results]
+        self.assertTrue(any("The Dark Knight" in t for t in titles))
+
+    def test_search_movies_fuzzy_fallback(self):
+        # Misspelled query 'Iorn Man' should fall back to fuzzy match and find 'Iron Man'
+        results = self.recommender.search_movies("Iorn Man", limit=10)
+        titles = [r["title"] for r in results]
+        self.assertTrue(any("Iron Man" in t for t in titles))
+
+    def test_search_movies_empty_query(self):
+        self.assertEqual(self.recommender.search_movies(""), [])
+        self.assertEqual(self.recommender.search_movies("   "), [])
+
+    def test_search_movies_metadata_fields(self):
+        results = self.recommender.search_movies("Interstellar", limit=5)
+        self.assertGreater(len(results), 0)
+        first = results[0]
+        for field in ["id", "title", "release_date", "release_year", "genres", "director", "vote_average", "overview", "overview_snippet"]:
+            self.assertIn(field, first)
+
+
+if __name__ == "__main__":
+    unittest.main()

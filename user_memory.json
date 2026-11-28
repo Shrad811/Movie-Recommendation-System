@@ -1,0 +1,147 @@
+{
+  "user_profile": {
+    "favorite_genres": {
+      "Action": 8,
+      "Science": 6,
+      "Fiction": 6,
+      "Adventure": 8,
+      "Comedy": 2
+    },
+    "favorite_directors": {
+      "Jon Favreau": 2,
+      "Joss Whedon": 4,
+      "Tim Miller": 2
+    },
+    "favorite_actors": {
+      "Robert": 6,
+      "Downey": 6,
+      "Jr.": 6,
+      "Ryan": 2,
+      "Reynolds": 2,
+      "Morena": 2
+    }
+  },
+  "movie_states": {
+    "1726": {
+      "title": "Iron Man",
+      "status": "watchlist",
+      "updated_at": "2026-11-28T12:56:04.565502+00:00"
+    },
+    "99861": {
+      "title": "Avengers: Age of Ultron",
+      "status": "watched",
+      "updated_at": "2026-11-28T12:56:55.676683+00:00"
+    },
+    "10138": {
+      "title": "Iron Man 2",
+      "status": "watchlist",
+      "updated_at": "2026-11-28T12:57:06.232196+00:00"
+    },
+    "293660": {
+      "title": "Deadpool",
+      "status": "watched",
+      "updated_at": "2026-11-28T12:57:15.528586+00:00"
+    },
+    "24428": {
+      "title": "The Avengers",
+      "status": "watched",
+      "updated_at": "2026-11-28T13:02:51.635710+00:00"
+    }
+  },
+  "interaction_history": [
+    {
+      "action": "search",
+      "movie_id": null,
+      "query": "Iron Man",
+      "timestamp": "2026-11-28T12:55:47.220800+00:00"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 1726,
+      "query": "Iron Man",
+      "timestamp": "2026-11-28T12:55:55.376166+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 1726,
+      "query": "Iron Man",
+      "timestamp": "2026-11-28T12:56:04.565502+00:00",
+      "status": "watchlist",
+      "previous_status": "default"
+    },
+    {
+      "action": "search",
+      "movie_id": null,
+      "query": "Avengers",
+      "timestamp": "2026-11-28T12:56:49.144316+00:00"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 99861,
+      "query": "Avengers: Age of Ultron",
+      "timestamp": "2026-11-28T12:56:52.429053+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 99861,
+      "query": "Avengers: Age of Ultron",
+      "timestamp": "2026-11-28T12:56:55.676683+00:00",
+      "status": "watched",
+      "previous_status": "default"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 10138,
+      "query": "Iron Man 2",
+      "timestamp": "2026-11-28T12:57:04.474457+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 10138,
+      "query": "Iron Man 2",
+      "timestamp": "2026-11-28T12:57:06.232196+00:00",
+      "status": "watchlist",
+      "previous_status": "default"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 293660,
+      "query": "Deadpool",
+      "timestamp": "2026-11-28T12:57:11.311668+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 293660,
+      "query": "Deadpool",
+      "timestamp": "2026-11-28T12:57:15.528586+00:00",
+      "status": "watched",
+      "previous_status": "default"
+    },
+    {
+      "action": "search",
+      "movie_id": null,
+      "query": "Harry Potter",
+      "timestamp": "2026-11-28T13:00:32.639868+00:00"
+    },
+    {
+      "action": "search",
+      "movie_id": null,
+      "query": "Avengers",
+      "timestamp": "2026-11-28T13:01:03.980113+00:00"
+    },
+    {
+      "action": "view_page",
+      "movie_id": 24428,
+      "query": "The Avengers",
+      "timestamp": "2026-11-28T13:02:16.065874+00:00"
+    },
+    {
+      "action": "status_change",
+      "movie_id": 24428,
+      "query": "The Avengers",
+      "timestamp": "2026-11-28T13:02:51.635710+00:00",
+      "status": "watched",
+      "previous_status": "default"
+    }
+  ]
+}
