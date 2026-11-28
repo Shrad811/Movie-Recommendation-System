@@ -9,27 +9,43 @@ _SURNAME_PARTICLES = {
     "Van", "Von", "De", "Del", "Della", "Da", "Di", "Du", "La", "Le", "Los", "Las", "St.", "St",
 }
 _MULTI_WORD_GENRES = ("Science Fiction", "TV Movie")
+_EMPTY_MARKERS = {"nan", "n/a", "none", "null"}
+
+
+def _clean_raw_string(value: object) -> str:
+    """Return stripped string if meaningful, otherwise empty string."""
+    if not value or not isinstance(value, str):
+        return ""
+    cleaned = value.strip()
+    if not cleaned or cleaned.lower() in _EMPTY_MARKERS:
+        return ""
+    return cleaned
 
 
 def extract_actors(cast_str: str, max_actors: int = 5) -> List[str]:
     """Parse actor names from comma/pipe-delimited or space-separated TMDB cast strings.
 
-    Handles suffixes (Jr., Sr., II, III, IV), middle initials (Samuel L. Jackson),
-    and surname particles (Jean-Claude Van Damme, Benicio del Toro).
+    Handles generational suffixes (``Jr.``, ``Sr.``, ``II``, ``III``, ``IV``),
+    middle initials (``Samuel L. Jackson``), and multi-part surname particles
+    (``Jean-Claude Van Damme``, ``Benicio del Toro``).
+
+    Args:
+        cast_str: Raw cast string from the movies dataset.
+        max_actors: Maximum number of actor names to return.
+
+    Returns:
+        Ordered list of parsed full actor names.
     """
-    if not cast_str or not isinstance(cast_str, str):
+    cleaned = _clean_raw_string(cast_str)
+    if not cleaned or max_actors <= 0:
         return []
 
-    cleaned = cast_str.strip()
-    if not cleaned or cleaned.lower() in {"nan", "n/a", "none"}:
-        return []
-
-    # 1. Structured delimiters take precedence
+    # Structured delimiters take precedence when present
     if "," in cleaned or "|" in cleaned:
         parts = [p.strip() for p in re.split(r"[,|]+", cleaned) if p.strip()]
         return parts[:max_actors]
 
-    # 2. Reconstruct full names from space-separated TMDB strings
+    # Reconstruct full names from space-separated TMDB cast strings
     tokens = cleaned.split()
     actors: List[str] = []
     i = 0
@@ -60,19 +76,26 @@ def extract_actors(cast_str: str, max_actors: int = 5) -> List[str]:
 
 
 def extract_genres(genres_str: str) -> List[str]:
-    """Parse genre names while preserving multi-word genres like 'Science Fiction' and 'TV Movie'."""
-    if not genres_str or not isinstance(genres_str, str):
-        return []
+    """Parse genre names while preserving multi-word genres.
 
-    cleaned = genres_str.strip()
-    if not cleaned or cleaned.lower() in {"nan", "n/a", "none"}:
+    Preserves ``Science Fiction`` and ``TV Movie`` when genres are stored as
+    space-delimited TMDB strings, while also supporting comma- or pipe-delimited input.
+
+    Args:
+        genres_str: Raw genres string from the movies dataset.
+
+    Returns:
+        List of individual genre labels.
+    """
+    cleaned = _clean_raw_string(genres_str)
+    if not cleaned:
         return []
 
     if "," in cleaned or "|" in cleaned:
         return [g.strip() for g in re.split(r"[,|]+", cleaned) if g.strip()]
 
     temp = cleaned
-    for mw in _MULTI_WORD_GENRES:
-        temp = re.sub(re.escape(mw), mw.replace(" ", "_"), temp, flags=re.IGNORECASE)
+    for multi_word in _MULTI_WORD_GENRES:
+        temp = re.sub(re.escape(multi_word), multi_word.replace(" ", "_"), temp, flags=re.IGNORECASE)
 
     return [g.replace("_", " ") for g in temp.split() if g.strip()]

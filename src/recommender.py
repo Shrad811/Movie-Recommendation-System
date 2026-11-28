@@ -1,8 +1,9 @@
 """Movie Recommender Engine preserving notebook logic with IMDb weighted ranking & caching."""
 
+import difflib
+import logging
 import os
 import re
-import difflib
 from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
@@ -10,8 +11,10 @@ import scipy.sparse as sp
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from src.data_loader import SELECTED_FEATURES, load_movies_data
+from src.data_loader import load_movies_data
 from src.metadata_parser import extract_actors, extract_genres
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CACHE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data"
@@ -20,14 +23,14 @@ SIMILARITY_CACHE_FILE = os.path.join(DEFAULT_CACHE_DIR, "similarity_matrix.npz")
 
 
 class MovieRecommender:
-    """Core Movie Recommendation Engine.
-    
-    Preserves exact NLP content-based filtering from the prototype notebook:
-    - Features: genres, keywords, tagline, cast, director
-    - TfidfVectorizer + cosine_similarity
-    - difflib.get_close_matches for title lookup
-    - Caching for instant startup
-    - IMDb Weighted Rating formula for Home Page discovery
+    """Content-based Movie Recommendation Engine.
+
+    Preserves the NLP content-based filtering pipeline:
+    - Combined TF-IDF representation over genres, keywords, tagline, cast, and director
+    - On-demand sparse cosine similarity for low memory footprint
+    - High-recall exact/prefix/substring search with ``difflib`` fuzzy fallback
+    - IMDb Weighted Rating formula for Top-Rated discovery
+    - Personalized home feed blending similarity, taste profile affinity, and ratings
     """
 
     def __init__(self, csv_path: Optional[str] = None, use_cache: bool = True):
@@ -37,23 +40,22 @@ class MovieRecommender:
         self.movie_name_list: List[str] = []
         self.tfidf_matrix: Optional[sp.csr_matrix] = None
         self._top_rated_cache: Optional[pd.DataFrame] = None
+        self._title_to_indices: Dict[str, List[int]] = {}
 
         self._initialize()
 
     def _initialize(self) -> None:
-        """Load dataset and build or load sparse TF-IDF feature matrix."""
-        # 1. Load data
-        if self.csv_path:
-            self.df = load_movies_data(self.csv_path)
-        else:
-            self.df = load_movies_data()
-
+        """Load dataset and load or build the sparse TF-IDF feature matrix."""
+        self.df = load_movies_data(self.csv_path) if self.csv_path else load_movies_data()
         self.movie_name_list = self.df["title"].astype(str).tolist()
 
-        # 2. Check cached sparse TF-IDF matrix
+        self._title_to_indices = {}
+        for idx, title in enumerate(self.movie_name_list):
+            self._title_to_indices.setdefault(title, []).append(idx)
+
         csv_file = self.csv_path or os.path.join(DEFAULT_CACHE_DIR, "movies.csv")
-        csv_mtime = os.path.getmtime(csv_file) if os.path.exists(csv_file) else 0
-        cache_mtime = os.path.getmtime(SIMILARITY_CACHE_FILE) if os.path.exists(SIMILARITY_CACHE_FILE) else 0
+        csv_mtime = os.path.getmtime(csv_file) if os.path.exists(csv_file) else 0.0
+        cache_mtime = os.path.getmtime(SIMILARITY_CACHE_FILE) if os.path.exists(SIMILARITY_CACHE_FILE) else 0.0
 
         if self.use_cache and os.path.exists(SIMILARITY_CACHE_FILE) and cache_mtime >= csv_mtime:
             try:
@@ -61,94 +63,108 @@ class MovieRecommender:
                 if loaded_mat.shape[0] == len(self.df):
                     self.tfidf_matrix = loaded_mat
                     return
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Rebuilding TF-IDF cache after load error: %s", exc)
 
-        # 3. Compute sparse TF-IDF feature matrix (Notebook cells 9 - 17)
         combined_features = (
-            self.df["genres"] + " " +
-            self.df["keywords"] + " " +
-            self.df["tagline"] + " " +
-            self.df["cast"] + " " +
-            self.df["director"]
+            self.df["genres"]
+            + " "
+            + self.df["keywords"]
+            + " "
+            + self.df["tagline"]
+            + " "
+            + self.df["cast"]
+            + " "
+            + self.df["director"]
         )
 
         vectorizer = TfidfVectorizer()
         self.tfidf_matrix = vectorizer.fit_transform(combined_features)
 
-        # 4. Save sparse matrix to cache
         if self.use_cache:
             try:
-                os.makedirs(DEFAULT_CACHE_DIR, exist_ok=True)
+                cache_dir = os.path.dirname(os.path.abspath(SIMILARITY_CACHE_FILE))
+                os.makedirs(cache_dir, exist_ok=True)
                 sp.save_npz(SIMILARITY_CACHE_FILE, self.tfidf_matrix)
-            except Exception as e:
-                print(f"Warning: Failed to cache TF-IDF matrix: {e}")
+            except Exception as exc:
+                logger.warning("Failed to cache TF-IDF matrix: %s", exc)
 
     # ==========================================
     # 1. Home Page / Top-Rated Discovery
     # ==========================================
     def get_top_rated_movies(self, top_n: int = 15, percentile: float = 0.80) -> List[Dict[str, Any]]:
-        """Calculate IMDb's weighted rating formula to curate the Home Page discovery list.
-        
+        """Curate top-rated movies using IMDb's weighted rating formula.
+
         Formula:
-            W = (v / (v + m)) * R + (m / (v + m)) * C
-        Where:
-            v = number of votes for the movie (vote_count)
-            m = minimum votes required to be listed (percentile quantile of vote_count, default 80th)
-            R = average rating of the movie (vote_average)
-            C = mean vote across all movies
+            ``W = (v / (v + m)) * R + (m / (v + m)) * C``
+        where ``v`` is ``vote_count``, ``m`` is the ``percentile`` quantile of
+        ``vote_count``, ``R`` is ``vote_average``, and ``C`` is the catalog mean rating.
         """
         if self._top_rated_cache is not None and len(self._top_rated_cache) >= top_n:
             sub = self._top_rated_cache.head(top_n)
             return [self._row_to_dict(row) for _, row in sub.iterrows()]
 
-        # Ensure valid vote columns
-        v = self.df["vote_count"]
-        R = self.df["vote_average"]
-        C = R.mean()
-        m = v.quantile(percentile)
+        if self.df.empty:
+            return []
 
-        # Filter movies that have at least m votes
-        qualified = self.df[self.df["vote_count"] >= m].copy()
+        votes = self.df["vote_count"].to_numpy(dtype=float)
+        ratings = self.df["vote_average"].to_numpy(dtype=float)
+        mean_rating = float(ratings.mean())
+        min_votes = float(self.df["vote_count"].quantile(percentile))
 
-        # Compute weighted rating
-        def weighted_rating(row):
-            count = row["vote_count"]
-            avg = row["vote_average"]
-            return (count / (count + m) * avg) + (m / (count + m) * C)
+        qualified = self.df[self.df["vote_count"] >= min_votes].copy()
+        if qualified.empty:
+            return []
 
-        qualified["weighted_score"] = qualified.apply(weighted_rating, axis=1)
+        q_votes = qualified["vote_count"].to_numpy(dtype=float)
+        q_ratings = qualified["vote_average"].to_numpy(dtype=float)
+        denom = q_votes + min_votes
+        qualified["weighted_score"] = np.where(
+            denom > 0,
+            (q_votes / denom) * q_ratings + (min_votes / denom) * mean_rating,
+            mean_rating,
+        )
         qualified = qualified.sort_values(by="weighted_score", ascending=False)
         self._top_rated_cache = qualified
 
         sub = qualified.head(top_n)
         return [self._row_to_dict(row) for _, row in sub.iterrows()]
 
+    def get_all_genres(self) -> List[str]:
+        """Return sorted list of unique genres available across the catalog."""
+        genres_set = set()
+        for raw in self.df["genres"]:
+            genres_set.update(extract_genres(str(raw)))
+        return sorted(genres_set)
+
     # ==========================================
     # 2. Search & Fuzzy Matching
     # ==========================================
+    def _sort_indices_by_popularity(self, indices: List[int]) -> List[int]:
+        """Sort DataFrame row indices descending by ``vote_count`` and ``popularity``."""
+        if not indices:
+            return []
+        sub = self.df.iloc[indices]
+        sorted_sub = sub.sort_values(by=["vote_count", "popularity"], ascending=[False, False])
+        return list(sorted_sub.index)
+
     def search_movies(self, query: str, limit: int = 15) -> List[Dict[str, Any]]:
-        """Search movies returning a ranked list of up to `limit` matches.
-        
-        Strategy:
-        1. Exact and Substring Case-Insensitive Matches:
-           - Exact title match (highest priority)
-           - Title starts with query (prefix matches)
-           - Title contains query anywhere (substring matches)
-           - Matches are sorted by popularity / vote_count descending.
-        2. Fuzzy Matches:
-           - Supplement remaining slots up to limit using difflib.get_close_matches (cutoff=0.5)
-           - Deduplicate so already matched movies are not repeated.
+        """Search movies returning up to ``limit`` ranked matches.
+
+        Ranking tiers:
+        1. Exact case-insensitive title matches
+        2. Prefix title matches
+        3. Substring title matches
+        4. ``difflib.get_close_matches`` fuzzy fallback (cutoff=0.5)
         """
         clean_query = query.strip()
-        if not clean_query:
+        if not clean_query or limit <= 0:
             return []
 
         lower_query = clean_query.lower()
         exact_indices: List[int] = []
         prefix_indices: List[int] = []
         substring_indices: List[int] = []
-        seen_indices = set()
 
         for idx, title in enumerate(self.movie_name_list):
             title_lower = title.lower()
@@ -159,84 +175,57 @@ class MovieRecommender:
             elif lower_query in title_lower:
                 substring_indices.append(idx)
 
-        # Helper to sort a list of indices by vote_count & popularity descending
-        def sort_indices(indices: List[int]) -> List[int]:
-            if not indices:
-                return []
-            sub = self.df.iloc[indices]
-            sorted_sub = sub.sort_values(by=["vote_count", "popularity"], ascending=[False, False])
-            return list(sorted_sub.index)
-
         ordered_indices: List[int] = []
+        seen_indices = set()
 
-        for idx in sort_indices(exact_indices):
-            if idx not in seen_indices:
-                seen_indices.add(idx)
-                ordered_indices.append(idx)
+        for bucket in (exact_indices, prefix_indices, substring_indices):
+            for idx in self._sort_indices_by_popularity(bucket):
+                if idx not in seen_indices:
+                    seen_indices.add(idx)
+                    ordered_indices.append(idx)
 
-        for idx in sort_indices(prefix_indices):
-            if idx not in seen_indices:
-                seen_indices.add(idx)
-                ordered_indices.append(idx)
-
-        for idx in sort_indices(substring_indices):
-            if idx not in seen_indices:
-                seen_indices.add(idx)
-                ordered_indices.append(idx)
-
-        # 2. Fuzzy matches if remaining slots available
         if len(ordered_indices) < limit:
             remaining_slots = limit - len(ordered_indices)
             fuzzy_titles = difflib.get_close_matches(
                 clean_query, self.movie_name_list, n=remaining_slots * 2, cutoff=0.5
             )
-            fuzzy_indices = []
+            fuzzy_indices: List[int] = []
             for ft in fuzzy_titles:
-                matches = self.df[self.df["title"] == ft]
-                if not matches.empty:
-                    f_idx = matches.index[0]
+                for f_idx in self._title_to_indices.get(ft, []):
                     if f_idx not in seen_indices:
                         fuzzy_indices.append(f_idx)
 
-            for idx in sort_indices(fuzzy_indices):
+            for idx in self._sort_indices_by_popularity(fuzzy_indices):
                 if idx not in seen_indices:
                     seen_indices.add(idx)
                     ordered_indices.append(idx)
                 if len(ordered_indices) >= limit:
                     break
 
-        final_indices = ordered_indices[:limit]
-        return [self._row_to_dict(self.df.loc[idx]) for idx in final_indices]
+        return [self._row_to_dict(self.df.loc[idx]) for idx in ordered_indices[:limit]]
 
     def find_close_matches(self, query: str, n: int = 5, cutoff: float = 0.6) -> List[str]:
-        """Find close matching movie titles using difflib matching (Notebook cell 23)."""
+        """Find close matching movie titles using exact check followed by ``difflib``."""
         clean_query = query.strip()
         if not clean_query:
             return []
 
-        # First check case-insensitive exact match
         lower_query = clean_query.lower()
-        exact_matches = [
-            t for t in self.movie_name_list
-            if t.lower() == lower_query
-        ]
+        exact_matches = [t for t in self.movie_name_list if t.lower() == lower_query]
         if exact_matches:
             return exact_matches
 
-        # Then use difflib with standard cutoff (matching notebook default)
-        matches = difflib.get_close_matches(clean_query, self.movie_name_list, n=n, cutoff=cutoff)
-        return matches
+        return difflib.get_close_matches(clean_query, self.movie_name_list, n=n, cutoff=cutoff)
 
     def get_movie_by_title(self, title: str) -> Optional[Dict[str, Any]]:
         """Look up movie details by exact title."""
-        matches = self.df[self.df["title"] == title]
-        if not matches.empty:
-            return self._row_to_dict(matches.iloc[0])
+        indices = self._title_to_indices.get(title)
+        if indices:
+            return self._row_to_dict(self.df.iloc[indices[0]])
         return None
 
     def get_movie_by_id(self, movie_id: Any) -> Optional[Dict[str, Any]]:
-        """Look up movie details by ID or index."""
-        # Try numeric ID
+        """Look up movie details by TMDB ID or positional fallback index."""
         try:
             int_id = int(movie_id)
             match_id = self.df[self.df["id"] == int_id]
@@ -245,7 +234,6 @@ class MovieRecommender:
         except (ValueError, TypeError):
             pass
 
-        # Try string ID or index
         str_id = str(movie_id)
         match_str = self.df[self.df["id"].astype(str) == str_id]
         if not match_str.empty:
@@ -263,15 +251,52 @@ class MovieRecommender:
     # ==========================================
     # 3. Content-Based & Personalized Recommendations
     # ==========================================
+    def _compute_profile_scores(self, profile: Dict[str, Any], excluded_indices: set) -> np.ndarray:
+        """Compute normalized per-movie taste affinity scores from user profile weights."""
+        num_movies = len(self.df)
+        profile_scores = np.zeros(num_movies, dtype=float)
+        fav_genres = profile.get("favorite_genres", {})
+        fav_directors = profile.get("favorite_directors", {})
+        fav_actors = profile.get("favorite_actors", {})
+
+        if not (fav_genres or fav_directors or fav_actors):
+            return profile_scores
+
+        genres_col = self.df["genres"].tolist()
+        directors_col = self.df["director"].tolist()
+        cast_col = self.df["cast"].tolist()
+
+        for i in range(num_movies):
+            if i in excluded_indices:
+                continue
+            score = 0.0
+            if fav_genres:
+                score += sum(fav_genres.get(g, 0) for g in extract_genres(str(genres_col[i])))
+            if fav_directors:
+                d_str = str(directors_col[i]).strip()
+                if d_str:
+                    score += fav_directors.get(d_str, 0) * 2.0
+            if fav_actors:
+                c_str = str(cast_col[i]).strip()
+                if c_str:
+                    score += sum(fav_actors.get(a, 0) for a in extract_actors(c_str, max_actors=3)) * 1.5
+            profile_scores[i] = score
+
+        max_profile = profile_scores.max()
+        if max_profile > 0:
+            profile_scores /= max_profile
+
+        return profile_scores
+
     def get_personalized_home_recommendations(
         self,
-        memory_manager,
+        memory_manager: Any,
         top_n: int = 15,
     ) -> List[Dict[str, Any]]:
-        """Compute personalized home page recommendations from Watched & Watchlist history.
-        
-        Formula:
-            final_score = 0.75 * weighted_sim + 0.15 * norm_profile_affinity + 0.10 * norm_rating
+        """Compute personalized recommendations from Watched & Watchlist history.
+
+        Score formula:
+            ``0.75 * weighted_sim + 0.15 * norm_profile_affinity + 0.10 * norm_rating``
         """
         watched_items = memory_manager.get_watched()
         watchlist_items = memory_manager.get_watchlist()
@@ -309,72 +334,36 @@ class MovieRecommender:
                     })
                     excluded_indices.add(idx)
 
-        if not seeds:
+        if not seeds or self.tfidf_matrix is None:
             return []
 
         total_seed_weight = sum(s["weight"] for s in seeds)
-        num_movies = len(self.df)
-
-        # 1. Vector Similarity Aggregation (on-demand sparse cosine similarity)
         seed_indices = [s["index"] for s in seeds]
         seed_sim_matrix = cosine_similarity(self.tfidf_matrix[seed_indices], self.tfidf_matrix)
         weights = np.array([s["weight"] for s in seeds], dtype=float)
         weighted_sim = (weights @ seed_sim_matrix) / total_seed_weight
 
-        # 2. Profile Affinity Boost
-        profile = memory_manager.get_user_profile()
-        fav_genres = profile.get("favorite_genres", {})
-        fav_directors = profile.get("favorite_directors", {})
-        fav_actors = profile.get("favorite_actors", {})
-
-        profile_scores = np.zeros(num_movies, dtype=float)
-        has_profile_data = bool(fav_genres or fav_directors or fav_actors)
-
-        if has_profile_data:
-            for i in range(num_movies):
-                if i in excluded_indices:
-                    continue
-                g_str = str(self.df.at[i, "genres"])
-                d_str = str(self.df.at[i, "director"]).strip()
-                c_str = str(self.df.at[i, "cast"]).strip()
-
-                score = 0.0
-                if fav_genres:
-                    score += sum(fav_genres.get(g, 0) for g in extract_genres(g_str))
-                if fav_directors and d_str:
-                    score += fav_directors.get(d_str, 0) * 2.0
-                if fav_actors and c_str:
-                    score += sum(fav_actors.get(a, 0) for a in extract_actors(c_str, max_actors=3)) * 1.5
-
-                profile_scores[i] = score
-
-            max_profile = profile_scores.max()
-            if max_profile > 0:
-                profile_scores /= max_profile
-
-        # 3. Normalized rating (0.0 to 1.0)
+        profile_scores = self._compute_profile_scores(memory_manager.get_user_profile(), excluded_indices)
         norm_ratings = self.df["vote_average"].to_numpy(dtype=float) / 10.0
 
-        # 4. Final blended scoring
         final_scores = (
-            0.75 * weighted_sim +
-            0.15 * profile_scores +
-            0.10 * norm_ratings
+            0.75 * weighted_sim
+            + 0.15 * profile_scores
+            + 0.10 * norm_ratings
         )
 
         for idx in excluded_indices:
             final_scores[idx] = -1.0
 
         sorted_indices = np.argsort(final_scores)[::-1]
+        recommendations: List[Dict[str, Any]] = []
 
-        recommendations = []
         for idx in sorted_indices:
             if final_scores[idx] <= 0:
                 break
             if idx in excluded_indices:
                 continue
 
-            # Identify highest individual similarity seed for attribution reason
             sim_col = seed_sim_matrix[:, idx]
             best_seed_pos = int(np.argmax(sim_col))
             best_seed = seeds[best_seed_pos] if sim_col[best_seed_pos] > -1.0 else None
@@ -407,46 +396,36 @@ class MovieRecommender:
         top_n: int = 10,
         include_self: bool = False,
     ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
-        """Generate top N content-based recommendations using the cosine similarity matrix.
-        
-        Matches Notebook Cells 26 - 29 and 31.
-        Returns:
-            (selected_movie_dict, list_of_recommended_movie_dicts)
-        """
+        """Generate top-N content-based recommendations for a given movie title or ID."""
         target_row = None
         target_index = None
 
-        # Check if argument is title or ID
         if isinstance(movie_title_or_id, str):
-            # Check exact match
-            match = self.df[self.df["title"] == movie_title_or_id]
-            if not match.empty:
-                target_row = match.iloc[0]
-                target_index = int(target_row["index"])
+            exact_indices = self._title_to_indices.get(movie_title_or_id)
+            if exact_indices:
+                target_index = exact_indices[0]
+                target_row = self.df.iloc[target_index]
             else:
-                # Fuzzy match
                 close = self.find_close_matches(movie_title_or_id, n=1)
                 if close:
-                    match = self.df[self.df["title"] == close[0]]
-                    if not match.empty:
-                        target_row = match.iloc[0]
-                        target_index = int(target_row["index"])
+                    close_indices = self._title_to_indices.get(close[0])
+                    if close_indices:
+                        target_index = close_indices[0]
+                        target_row = self.df.iloc[target_index]
 
         if target_row is None:
-            # Try ID lookup
             target = self.get_movie_by_id(movie_title_or_id)
             if target:
                 target_index = target["index"]
-                target_row = self.df[self.df["index"] == target_index].iloc[0]
+                target_row = self.df.iloc[target_index]
 
-        if target_row is None or target_index is None:
+        if target_row is None or target_index is None or self.tfidf_matrix is None:
             return None, []
 
-        # Similarity scores list computed on demand from sparse TF-IDF matrix
         sim_scores = cosine_similarity(self.tfidf_matrix[target_index], self.tfidf_matrix).flatten()
         sorted_indices = np.argsort(sim_scores)[::-1]
 
-        recommendations = []
+        recommendations: List[Dict[str, Any]] = []
         for idx in sorted_indices:
             idx_int = int(idx)
             if not include_self and idx_int == target_index:
@@ -465,8 +444,7 @@ class MovieRecommender:
     # Helper Serialization
     # ==========================================
     def _row_to_dict(self, row: pd.Series) -> Dict[str, Any]:
-        """Convert a dataframe row into a clean dictionary with safe type hardening."""
-        # Safely extract release year from YYYY-MM-DD, YYYY, or NaN
+        """Serialize a DataFrame row into a type-safe dictionary for UI and CLI consumption."""
         raw_date = row.get("release_date", "")
         rel_date = "" if pd.isna(raw_date) else str(raw_date).strip()
         year_match = re.search(r"(\d{4})", rel_date)
